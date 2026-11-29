@@ -22,6 +22,20 @@ of objective optimality. The GPU failure fixture has an expected count of five.
 
 ## Chronological backtracking and optimization
 
+`CSPScheduler.solve()` initializes each run and builds its final result. It resets
+`_server_order`, `_best_assignments`, `_search_nodes`, `_deadline` and `_timed_out`.
+The initial empty incumbent is a feasible all-omitted schedule. The working state
+and domain dictionary are private to the run; prepared input remains immutable.
+
+`_deadline` is an absolute `perf_counter()` timestamp, or `None` for unlimited
+search. `backtrack()` must check it periodically and unwind its branch changes
+before raising `TimeoutError`, or set `_timed_out=True` and return after unwinding.
+It increments `_search_nodes` on each recursive entry, including the root. The
+best complete feasible assignments are copied into `_best_assignments` by
+`update_best_solution()`. Only normal, uninterrupted completion of exhaustive or
+soundly pruned search permits `optimality_proven=True`. A missing search
+implementation still propagates `NotImplementedError`.
+
 Basic backtracking selects the next undecided job in input order, considers real
 placements and `UNASSIGNED`, and restores state after each explored branch.
 Complete decisions form feasible schedules; the best lexicographic result is

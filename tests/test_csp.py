@@ -94,7 +94,6 @@ def test_forward_check_retains_omission(prepared,jobs):
     assert filtered['b']==(Placement('cpu',0),UNASSIGNED)
     assert Placement('gpu',0) in domains['b']
 
-@pending
 def test_restore_state(prepared,jobs):
     """Verify restore state.
 
@@ -114,7 +113,6 @@ def test_restore_state(prepared,jobs):
     assert not restored.get_assignments()
     assert restored_domains==domains
 
-@pending
 def test_timeout_returns_valid_incumbent(servers,config):
     """Verify timeout returns valid incumbent.
 
@@ -191,7 +189,6 @@ def test_variable_selection_rejects_empty_remaining(prepared):
     state=ScheduleState(prepared)
     with pytest.raises(ValueError): CSPScheduler().select_next_job([],{},state,True)
 
-@pending
 def test_value_order_preserves_omission_and_server_order(prepared,jobs):
     """Verify value order preserves omission and server order.
 
@@ -226,3 +223,39 @@ def test_forward_check_singleton_omission_is_valid(prepared,jobs):
     state=ScheduleState(prepared); state.place(prepared.jobs[0],Placement('gpu',0))
     domains={'b':(Placement('gpu',0),UNASSIGNED)}
     assert CSPScheduler().forward_check([jobs[1]],domains,state) == {'b':(UNASSIGNED,)}
+
+
+def test_value_order_refreshes_cached_server_order_for_new_input(prepared, jobs):
+    """Respect changed inventory order when a scheduler orders another prepared input.
+
+    Args:
+        prepared: Immutable instance with gpu before cpu.
+        jobs: Job definitions used to select the domain under test.
+
+    Returns:
+        None. A new input with reversed servers produces reversed same-time ties.
+    """
+    solver=CSPScheduler()
+    values=(UNASSIGNED,Placement('cpu',15),Placement('cpu',0),Placement('gpu',0))
+    domains={'a':values}
+    assert solver.order_domain_values(jobs[0],domains,prepared)==(
+        Placement('gpu',0),Placement('cpu',0),Placement('cpu',15),UNASSIGNED)
+    reversed_input=replace(prepared,servers=tuple(reversed(prepared.servers)))
+    assert solver.order_domain_values(jobs[0],domains,reversed_input)==(
+        Placement('cpu',0),Placement('gpu',0),Placement('cpu',15),UNASSIGNED)
+    assert domains['a']==values
+
+
+@pytest.mark.parametrize('values',[(),(UNASSIGNED,)])
+def test_value_order_handles_empty_and_omission_only_domains(values, prepared, jobs):
+    """Preserve existing decisions without inventing real placements or omissions.
+
+    Args:
+        values: Empty or omission-only domain to order.
+        prepared: Input supplying server order.
+        jobs: Job definitions whose selected domain contains no real placement.
+
+    Returns:
+        None. Domain values are preserved exactly.
+    """
+    assert CSPScheduler().order_domain_values(jobs[0],{'a':values},prepared)==values

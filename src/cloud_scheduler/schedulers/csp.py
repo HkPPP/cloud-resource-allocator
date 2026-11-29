@@ -1,9 +1,11 @@
 """CSP search, propagation and optimization interfaces."""
+from time import perf_counter
 from typing import Mapping, Sequence
 from .base import BaseScheduler
-from ..models import Assignment, DomainValue, Job, ScheduleResult
+from ..models import Assignment, DomainValue, Job, ScheduleResult, UnscheduledJob
 from ..preprocessing import PreparedInstance
 from ..state import ScheduleState
+from ..models import Placement, UNASSIGNED
 
 Domains = dict[str, tuple[DomainValue, ...]]
 
@@ -13,6 +15,32 @@ class CSPScheduler(BaseScheduler):
     Search includes UNASSIGNED. Singleton UNASSIGNED domains are valid. Track the
     best complete feasible incumbent and use admissible lexicographic bounds.
     Resource constraints are cumulative across all simultaneously assigned jobs."""
+
+    def __init__(self) -> None:
+        """Initialize empty search metadata.
+
+        Args:
+            None.
+
+        Returns:
+            None. Run-specific values are populated or reset in solve().
+        """
+        super().__init__()
+        self._server_order: dict[str, int] = {}
+        self._server_order_prepared: PreparedInstance | None = None
+        self._best_assignments: dict[str, Assignment] = {}
+        self._search_nodes: int = 0
+        self._deadline: float | None = None
+        self._timed_out: bool = False
+
+    def _prepare_servers(self, prepared: PreparedInstance) -> None:
+        self._server_order = {
+            server.server_id: index for index, server in enumerate(prepared.servers)
+        }
+        self._server_order_prepared = prepared
+
+    def is_deadline(self) -> bool:
+        return (self._deadline is not None and perf_counter() >= self._deadline)
 
     def solve(self, prepared: PreparedInstance) -> ScheduleResult:
         """Create private state/domains and best incumbent; dispatch configured techniques.
@@ -28,11 +56,46 @@ class CSPScheduler(BaseScheduler):
             ScheduleResult: Best complete feasible incumbent, accounting for every
                 submission; proof status is true only after complete search or sound
                 bounds establish optimality.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.solve is not implemented.')
+        started = perf_counter()
+        if self._server_order_prepared is not prepared:
+            self._prepare_servers(prepared)
+        self._best_assignments = {}
+        self._search_nodes = 0
+        self._timed_out = False
+        timeout = prepared.config.search_timeout_seconds
+        self._deadline = None if timeout is None else started + timeout
+
+        state = ScheduleState(prepared)
+        domains = dict(prepared.domains)
+        if prepared.jobs:
+            if self.is_deadline():
+                self._timed_out = True
+            else:
+                try:
+                    self.backtrack(prepared.jobs, domains, state, prepared)
+                except TimeoutError:
+                    self._timed_out = True
+
+        return ScheduleResult(
+            algorithm="csp",
+            assignments=tuple(self._best_assignments.values()),
+            invalid_jobs=prepared.invalid_jobs,
+            unscheduled_jobs=tuple(
+                UnscheduledJob(input_index, job_id)
+                for job_id, input_index in prepared.input_indices
+                if job_id not in self._best_assignments
+            ),
+            runtime_ms=(perf_counter() - started) * 1000,
+            search_nodes=self._search_nodes,
+            timed_out=self._timed_out,
+            optimality_proven=not self._timed_out,
+            statistics={
+                "timing_scope": "solve",
+                "use_mrv": prepared.config.use_mrv,
+                "use_forward_checking": prepared.config.use_forward_checking,
+            },
+        )
 
     def backtrack(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> None:
         """Explore real placements and UNASSIGNED, checking hard constraints.
@@ -55,9 +118,69 @@ class CSPScheduler(BaseScheduler):
                 return, timeout or error.
 
         Raises:
-            NotImplementedError: This feature is not yet implemented.
+            TimeoutError: Search deadline reached.
+            ValueError: Unexpected domain value.
         """
-        raise NotImplementedError('CSPScheduler.backtrack is not implemented.')
+        self._search_nodes += 1
+
+        if self.is_deadline():
+            raise TimeoutError("Search deadline reached")
+
+        # Every job has been assigned or deliberately omitted.
+        if not remaining:
+            self.update_best_solution(state.get_assignments(), prepared)
+            return
+
+        job = self.select_next_job(
+            remaining,
+            domains,
+            state,
+            prepared.config.use_mrv,
+        )
+
+        next_remaining = tuple(
+            other for other in remaining
+            if other.job_id != job.job_id
+        )
+
+        for value in self.order_domain_values(job, domains, prepared):
+            if self.is_deadline():
+                raise TimeoutError("Search deadline reached")
+
+            placed = False
+
+            if isinstance(value, Placement):
+                if not state.can_place(job, value):
+                    continue
+                state.place(job, value)
+                placed = True
+
+            elif value is not UNASSIGNED:
+                raise ValueError(f"Unexpected domain value: {value!r}")
+
+            try:
+                # The selected job is now decided for this branch.
+                branch_domains = domains.copy()
+                del branch_domains[job.job_id]
+
+                if prepared.config.use_forward_checking:
+                    branch_domains = self.propagate_constraints(
+                        next_remaining,
+                        branch_domains,
+                        state,
+                        prepared,
+                    )
+
+                self.backtrack(
+                    next_remaining,
+                    branch_domains,
+                    state,
+                    prepared,
+                )
+
+            finally:
+                if placed:
+                    state.undo(job.job_id)
 
     def select_next_job(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, use_mrv: bool) -> Job:
         """Use input order for BT, or fewest currently feasible REAL placements for MRV.
@@ -99,11 +222,31 @@ class CSPScheduler(BaseScheduler):
         Returns:
             tuple[DomainValue, ...]: Real candidates ordered by start and input server
                 order, then UNASSIGNED. The input mapping is unchanged.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.order_domain_values is not implemented.')
+        if self._server_order_prepared is not prepared:
+            self._prepare_servers(prepared)
+
+        values = domains[job.job_id]
+
+        placements = [
+            value for value in values
+            if isinstance(value, Placement)
+        ]
+
+        ordered_placements = sorted(
+            placements,
+            key=lambda placement: (
+                placement.start_minute,
+                self._server_order[placement.server_id],
+            ),
+        )
+
+        omission_values = [
+            value for value in values
+            if value is UNASSIGNED
+        ]
+
+        return tuple(ordered_placements + omission_values)
 
     def forward_check(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState) -> Domains:
         """Return filtered domains removing real values conflicting with current state.
@@ -205,8 +348,5 @@ class CSPScheduler(BaseScheduler):
         Returns:
             tuple[ScheduleState, Domains]: Independently restored state and domain
                 mapping matching the saved branch snapshots.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.restore_state is not implemented.')
+        return snapshot.copy(), domain_snapshot.copy()
