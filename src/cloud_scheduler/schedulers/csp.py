@@ -367,12 +367,8 @@ class CSPScheduler(BaseScheduler):
         candidate = tuple(snapshot.values())
         jobs = {job.job_id: job for job in prepared.jobs}
         objectives = prepared.config.objectives
-        incumbent = self._best_assignments
-        if incumbent is not None and compare_schedules(
-            candidate, tuple(incumbent.values()), jobs, objectives
-        ) <= 0:
+        if self._best_score is not None and compare_schedules(candidate, tuple(self._best_assignments.values()), jobs, objectives) <= 0:
             return
-
         score = tuple(_OBJECTIVES[name].evaluate(candidate, jobs) for name in objectives)
         self._best_assignments, self._best_score = snapshot, score
 
@@ -394,14 +390,13 @@ class CSPScheduler(BaseScheduler):
             bool: True only when an admissible objective bound proves this branch cannot
                 improve the incumbent; otherwise False.
         """
-        incumbent_score = self._best_score
-        if incumbent_score is None:
+        if self._best_score is None:
             return False
 
         assignments = tuple(state.get_assignments().values())
         jobs = {job.job_id: job for job in prepared.jobs}
         required_wait = 0
-        for name, incumbent_value in zip(prepared.config.objectives, incumbent_score):
+        for name, incumbent_value in zip(prepared.config.objectives, self._best_score):
             objective = _OBJECTIVES[name]
             bound = objective.evaluate(assignments, jobs)
 
