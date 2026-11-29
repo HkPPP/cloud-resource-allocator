@@ -29,7 +29,7 @@ class CSPScheduler(BaseScheduler):
         self._server_order: dict[str, int] = {}
         self._server_order_prepared: PreparedInstance | None = None
         self._best_assignments: dict[str, Assignment] = {}
-        self._best_score: int | None = None
+        self._best_score: tuple[float, ...] | None = None
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
@@ -117,6 +117,8 @@ class CSPScheduler(BaseScheduler):
         if self._server_order_prepared is not prepared:
             self._prepare_servers(prepared)
         self._best_assignments = {}
+        self._best_score = None
+        self.update_best_solution({}, prepared)
         self._search_nodes = 0
         self._timed_out = False
         timeout = prepared.config.search_timeout_seconds
@@ -187,17 +189,12 @@ class CSPScheduler(BaseScheduler):
             self.update_best_solution(state.get_assignments(), prepared)
             return
 
-        job = self.select_next_job(
-            remaining,
-            domains,
-            state,
-            prepared.config.use_mrv,
-        )
+        if self.should_prune(remaining, domains, state, prepared):
+            return
 
-        next_remaining = tuple(
-            other for other in remaining
-            if other.job_id != job.job_id
-        )
+        job = self.select_next_job(remaining, domains, state, prepared.config.use_mrv)
+
+        next_remaining = tuple(other for other in remaining if other.job_id != job.job_id)
 
         for value in self.order_domain_values(job, domains, prepared):
             if self.is_deadline():
@@ -220,19 +217,9 @@ class CSPScheduler(BaseScheduler):
                 del branch_domains[job.job_id]
 
                 if prepared.config.use_forward_checking:
-                    branch_domains = self.propagate_constraints(
-                        next_remaining,
-                        branch_domains,
-                        state,
-                        prepared,
-                    )
+                    branch_domains = self.propagate_constraints(next_remaining, branch_domains, state, prepared)
 
-                self.backtrack(
-                    next_remaining,
-                    branch_domains,
-                    state,
-                    prepared,
-                )
+                self.backtrack(next_remaining, branch_domains, state, prepared)
 
             finally:
                 if placed:

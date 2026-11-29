@@ -18,10 +18,12 @@ def test_cli_help():
     assert result.returncode==0
     assert '--algorithm' in result.stdout
 
-def test_cli_schedule_output(capsys, input_files):
-    """Print an isolated example Greedy schedule as JSON and return successful status.
+@pytest.mark.parametrize('algorithm', [None, 'csp'], ids=['default-greedy', 'csp'])
+def test_cli_schedule_output(algorithm, capsys, input_files):
+    """Print a six-job schedule as JSON and return successful status.
 
     Args:
+        algorithm: Explicit CSP selection or None to exercise the Greedy default.
         capsys: pytest capture fixture used to inspect standard output and errors.
         input_files: Isolated deterministic six-job inputs.
 
@@ -30,13 +32,16 @@ def test_cli_schedule_output(capsys, input_files):
     """
     arguments = [argument for name, path in input_files.items()
                  for argument in (f'--{name}', str(path))]
+    if algorithm is not None:
+        arguments.extend(['--algorithm', algorithm])
     assert main(arguments) == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert result['algorithm'] == 'greedy'
+    assert result['algorithm'] == (algorithm or 'greedy')
     assert len(result['assignments']) == 6
     assert not result['invalid_jobs'] and not result['unscheduled_jobs']
-    assert not result['optimality_proven']
+    assert not result['timed_out']
+    assert result['optimality_proven'] is (algorithm == 'csp')
     assert captured.err == ''
 
 def test_scenario_shapes(repo_root):
@@ -92,23 +97,6 @@ def test_cli_reports_invalid_input_without_traceback(source, payload, message, t
     assert message in result.stderr
     assert 'Traceback' not in result.stderr
     assert not result.stdout
-
-
-def test_cli_unavailable_csp(capsys):
-    """Preserve explicit errors for algorithms whose solver is not implemented.
-
-    Args:
-        capsys: pytest output capture fixture.
-
-    Returns:
-        None. CSP exits two with a concise error and no schedule on stdout.
-    """
-    with pytest.raises(SystemExit) as error:
-        main(['--algorithm','csp'])
-    assert error.value.code == 2
-    captured = capsys.readouterr()
-    assert 'not implemented' in captured.err
-    assert not captured.out
 
 
 @pytest.mark.parametrize('entry',['module','script'])
