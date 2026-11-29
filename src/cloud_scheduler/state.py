@@ -3,12 +3,14 @@ from __future__ import annotations
 from typing import Mapping
 from .models import Assignment, Job, Placement, ResourceVector
 from .preprocessing import PreparedInstance
+from .time_utils import occupied_slots
 
 class ScheduleState:
     """Track server/slot usage with exact reversible updates.
 
     Invariants: no negative/over-capacity usage, each job assigned once, intervals
-    occupy start//slot through end//slot exclusively, and failed operations are atomic."""
+    occupy start//slot through end//slot exclusively, and failed operations are atomic.
+    Assignments are undone in reverse placement order (last in, first out)."""
 
     def __init__(self, prepared: PreparedInstance) -> None:
         """Initialize empty assignments and zero usage using immutable prepared inputs.
@@ -30,6 +32,7 @@ class ScheduleState:
         }
 
         self._assignments: dict[str, Assignment] = {}
+        self._history: list[tuple[str, dict[int, ResourceVector]]] = []
 
         slot_count = (
             prepared.config.horizon_minutes // prepared.config.slot_minutes
@@ -66,6 +69,7 @@ class ScheduleState:
     def place(self, job: Job, placement: Placement) -> Assignment:
         """Atomically assign a feasible placement and increment every occupied slot.
         Raise ValueError on infeasibility or duplicate job; leave state unchanged.
+        Save the previous immutable usage values for exact reverse-order undo.
 
         Args:
             job: Validated job whose resource demands, time window and placement
@@ -86,18 +90,16 @@ class ScheduleState:
                 f"Cannot place job {job.job_id} on {placement.server_id}"
             )
 
-        slot_minutes = self.prepared.config.slot_minutes
         start = placement.start_minute
         end = start + job.duration_minutes
 
-        first_slot = start // slot_minutes
-        end_slot = end // slot_minutes
+        # Stage only occupied slots; commit after every calculation succeeds.
+        previous_usage = {}
+        updated_usage = {}
 
-        # Calculate changes in a separate list first.
-        updated_usage = self._usage[placement.server_id].copy()
-
-        for slot in range(first_slot, end_slot):
-            current = updated_usage[slot]
+        for slot in occupied_slots(job, placement, self.prepared.config):
+            current = self._usage[placement.server_id][slot]
+            previous_usage[slot] = current
 
             updated_usage[slot] = ResourceVector(
                 cpu=current.cpu + job.cpu,
@@ -117,17 +119,24 @@ class ScheduleState:
         )
 
         # Commit after validation and calculations have succeeded.
-        self._usage[placement.server_id] = updated_usage
+        for slot, usage in updated_usage.items():
+            self._usage[placement.server_id][slot] = usage
         self._assignments[job.job_id] = assignment
+        self._history.append((job.job_id, previous_usage))
 
         return assignment
 
     def undo(self, job_id: str) -> None:
-        """Remove an existing assignment and restore exact prior resource usage.
+        """Remove the most recent assignment and restore its saved slot values.
         Raise KeyError for an absent job without changing state; undo is not idempotent.
 
+        Undo must follow reverse placement order, across all servers. Saved values
+        restore fractional usage exactly, without subtraction or reconstruction.
+        Work is proportional to the removed job's occupied slots, not other jobs
+        or the full horizon. An invalid undo leaves assignments and history intact.
+
         Args:
-            job_id: Unique valid job ID identifying the existing assignment to remove.
+            job_id: ID of the most recently placed job that has not yet been undone.
 
         Returns:
             None: Removes the assignment and restores exact prior occupied-slot usage
@@ -135,24 +144,21 @@ class ScheduleState:
 
         Raises:
             KeyError: job_id is not currently assigned; state remains unchanged.
+            ValueError: job_id is assigned but is not the most recent placement;
+                state remains unchanged.
         """
         if job_id not in self._assignments:
             raise KeyError(job_id)
 
-        assignment = self._assignments.pop(job_id)
-        start_slot = assignment.start_minute // self.prepared.config.slot_minutes
-        end_slot = assignment.end_minute // self.prepared.config.slot_minutes
+        last_job_id, previous_usage = self._history[-1]
+        if job_id != last_job_id:
+            raise ValueError("Jobs must be undone in reverse placement order.")
 
-        updated_usage = self._usage[assignment.server_id].copy()
-        for slot in range(start_slot, end_slot):
-            current = updated_usage[slot]
-            updated_usage[slot] = ResourceVector(
-                cpu=current.cpu - self.prepared.jobs[job_id].cpu,
-                ram_gb=current.ram_gb - self.prepared.jobs[job_id].ram_gb,
-                gpu=current.gpu - self.prepared.jobs[job_id].gpu,
-                storage_gb=current.storage_gb - self.prepared.jobs[job_id].storage_gb,
-            )
-        self._usage[assignment.server_id] = updated_usage
+        assignment = self._assignments[job_id]
+        for slot, usage in previous_usage.items():
+            self._usage[assignment.server_id][slot] = usage
+        del self._assignments[job_id]
+        self._history.pop()
 
     def get_usage(self, server_id: str, minute: int) -> ResourceVector:
         """Return a snapshot for the slot containing minute (0 <= minute < horizon).
@@ -229,6 +235,7 @@ class ScheduleState:
     def copy(self) -> ScheduleState:
         """Return an independent mutable copy; prepared immutable input may be shared.
         Mutating or undoing either state must not affect the other.
+        Saved undo dictionaries are copied; their immutable vectors may be shared.
 
         Args:
             None. Uses the current instance only.
@@ -240,4 +247,5 @@ class ScheduleState:
         new_state = ScheduleState(self.prepared)
         new_state._assignments = self._assignments.copy()
         new_state._usage = {k: v.copy() for k, v in self._usage.items()}
+        new_state._history = [(job_id, usage.copy()) for job_id, usage in self._history]
         return new_state
