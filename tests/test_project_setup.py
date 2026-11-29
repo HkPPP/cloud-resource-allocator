@@ -18,16 +18,19 @@ def test_cli_help():
     assert result.returncode==0
     assert '--algorithm' in result.stdout
 
-def test_cli_default_schedule_output(capsys):
-    """Print the default Greedy schedule as JSON and return successful status.
+def test_cli_schedule_output(capsys, input_files):
+    """Print an isolated example Greedy schedule as JSON and return successful status.
 
     Args:
-        capsys: pytest capture fixture used to inspect the command-line error output.
+        capsys: pytest capture fixture used to inspect standard output and errors.
+        input_files: Isolated deterministic six-job inputs.
 
     Returns:
         None. Test assertions report behavioral failures through pytest.
     """
-    assert main([]) == 0
+    arguments = [argument for name, path in input_files.items()
+                 for argument in (f'--{name}', str(path))]
+    assert main(arguments) == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert result['algorithm'] == 'greedy'
@@ -109,19 +112,22 @@ def test_cli_unavailable_csp(capsys):
 
 
 @pytest.mark.parametrize('entry',['module','script'])
-def test_cli_entry_points_emit_json(entry, repo_root):
+def test_cli_entry_points_emit_json(entry, repo_root, input_files):
     """Execute each supported Python entry point and parse its JSON schedule.
 
     Args:
         entry: Module execution or the repository main.py wrapper.
-        repo_root: Repository root containing default input files.
+        repo_root: Repository root containing the main.py entry point.
+        input_files: Isolated deterministic six-job inputs.
 
     Returns:
         None. Both entry points produce six assignments and exit successfully.
     """
     command = ([sys.executable,'-m','cloud_scheduler'] if entry == 'module'
                else [sys.executable,str(repo_root/'main.py')])
-    result = subprocess.run([*command,'--algorithm','greedy'],cwd=repo_root,
+    arguments = [argument for name, path in input_files.items()
+                 for argument in (f'--{name}', str(path))]
+    result = subprocess.run([*command,'--algorithm','greedy',*arguments],cwd=repo_root,
                             capture_output=True,text=True)
     assert result.returncode == 0, result.stderr
     assert not result.stderr
@@ -156,3 +162,27 @@ def test_cli_outputs_all_submission_statuses(tmp_path, repo_root, capsys):
     assert [record['input_index'] for record in result['unscheduled_jobs']] == [2]
     assert result['invalid_jobs'][0]['error_codes']
     assert result['unscheduled_jobs'][0]['reason'] is None
+
+
+def test_cli_optional_metrics_report(input_files, capsys):
+    """Include metrics on request while preserving the default ScheduleResult fields.
+
+    Args:
+        input_files: Stable six-job configuration and inventory fixtures.
+        capsys: pytest capture fixture for serialized CLI output.
+
+    Returns:
+        None. Report fractions use the full horizon and all valid submissions.
+    """
+    arguments=[argument for name,path in input_files.items()
+               for argument in (f'--{name}',str(path))]
+    assert main([*arguments,'--metrics']) == 0
+    captured=capsys.readouterr()
+    assert not captured.err
+    result=json.loads(captured.out)
+    assert len(result['assignments'])==6
+    assert result['metrics']['completion_rate']==1
+    assert result['metrics']['average_waiting_minutes']==0
+    assert result['metrics']['cpu_utilization']==pytest.approx(6*15/(10*60))
+    assert result['metrics']['runtime_ms']==result['runtime_ms']
+    assert result['statistics']['timing_scope']=='schedule'

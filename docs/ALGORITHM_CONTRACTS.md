@@ -1,7 +1,8 @@
 # Algorithm contracts
 
-This document defines solver behavior and invariants. Scheduling, propagation
-and optimization implementations are not yet available.
+This document defines solver behavior and invariants. CSP search, propagation
+and branch-and-bound implementations are not yet available. Objective evaluation
+and lexicographic comparison are implemented in the shared objective framework.
 
 ## Shared pipeline
 
@@ -43,19 +44,11 @@ MRV counts feasible real placements, excluding `UNASSIGNED`, and breaks ties by
 input order. Zero real placements is a valid count. Basic BT, BT+FC and MRV+FC
 are configurations of the same solver.
 
-## Backjumping and MAC
-
-Backjumping requires explicit conflict sets and restoration across skipped
-levels, including omission and optimization decisions. MAC requires a cumulative
-resource constraint representation; binary arc consistency alone is insufficient.
-Both techniques are planned extensions. Enabled unsupported options raise
-`NotImplementedError` rather than silently selecting a different technique.
-
 ## Timeouts and restoration
 
 State undo follows reverse placement order (LIFO), restoring saved resource
-values for the affected slots. Backjumping must unwind each intervening placement
-in reverse order rather than remove an earlier assignment directly. Omission
+values for the affected slots. Each branch unwinds its placements in reverse
+order before returning to its parent. Omission
 decisions do not create state assignments or undo entries.
 
 Search uses a monotonic deadline with checks at bounded search and propagation

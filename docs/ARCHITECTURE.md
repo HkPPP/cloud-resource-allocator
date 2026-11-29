@@ -19,7 +19,7 @@ test checks that these sections and parameter descriptions remain present.
 | domains | InitialDomainBuilder: unary hardware, pin and time filtering; never filter against hypothetical assignments. |
 | constraints | ConstraintChecker: pure checks of time, cumulative resources, pins and direct conditional relationships. |
 | state | ScheduleState: private usage arrays and temporary assignments with atomic placement, exact undo and independent copies. |
-| objectives | Direction and abstract Objective; MaxJobs, MinWait, MinActiveServers; compare_schedules defines the lexicographic comparison interface. |
+| objectives | Direction and abstract Objective; MaxJobs, MinWait, MinActiveServers; compare_schedules compares complete feasible schedules lexicographically. |
 | io | UTF-8 JSON transport via pathlib, semantic config/inventory/raw-record loaders. Configuration and inventory loaders validate inputs; the job loader preserves raw records for indexed preprocessing. |
 | schedulers/base | BaseScheduler: shared raw-input pipeline; solve takes an immutable prepared input for fair benchmark reuse. |
 | schedulers/greedy | GreedyScheduler: input order, earliest start, server input order, irrevocable first fit. |
@@ -86,3 +86,18 @@ Use a monotonic clock and put timing_scope in result statistics. Count a search
 node on each entered recursive search state, including the root. Greedy reports
 zero search nodes. Timeout means a configured search deadline interrupted the run;
 Greedy/provenance details must never falsely imply objective optimality.
+
+## Evaluation interfaces
+
+`BaseScheduler.schedule` independently validates its result before returning it.
+Its measured runtime includes preprocessing and solving, excluding the independent
+validation pass. The CLI emits the existing ScheduleResult schema by default;
+`--metrics` adds a nested MetricsReport. Undefined metrics are JSON null.
+
+`BenchmarkRunner.run(schedulers, prepared, repetitions=1)` measures only solve
+calls and validates each result before computing metrics. When prepared input
+contains invalid jobs, supply the original records with `submissions=raw_jobs`;
+normalized errors alone cannot prove whether the original requests were invalid.
+All-valid input can be reconstructed using the prepared ID-to-index mapping.
+Empty benchmark runs have timeout_rate=None. Solver failures propagate rather
+than contributing fabricated measurements.

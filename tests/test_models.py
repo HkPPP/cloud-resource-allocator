@@ -1,5 +1,4 @@
 import pytest
-pending = pytest.mark.xfail(reason="Feature not implemented", raises=NotImplementedError, strict=True)
 
 from dataclasses import FrozenInstanceError
 from cloud_scheduler.models import *
@@ -50,7 +49,6 @@ def test_capacity_comparison(demand,expected):
     """
     assert demand.fits_within(ResourceVector(4,16,1,100)) is expected
 
-@pending
 def test_job_and_server_helpers(jobs,servers):
     """Verify job and server helpers.
 
@@ -69,7 +67,6 @@ def test_job_and_server_helpers(jobs,servers):
     assert jobs[0].latest_start()==45
     assert jobs[0].execution_interval(15)==(15,30)
 
-@pending
 def test_unresolved_deadline():
     """Verify unresolved deadline.
 
@@ -111,7 +108,6 @@ def test_supports_is_hardware_only():
     assert server.supports(pinned_elsewhere)
     assert not Server('small',2,16,1,100).supports(pinned_elsewhere)
 
-@pending
 def test_interval_helper_does_not_decide_feasibility():
     """Verify interval helper does not decide feasibility.
 

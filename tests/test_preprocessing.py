@@ -267,7 +267,7 @@ def test_malformed_times_are_invalid(changes,jobs,config):
     valid,invalid=validate_jobs([replace(jobs[0],**changes)],config)
     assert not valid and invalid[0].error_codes
 
-@pytest.mark.parametrize('changes',[{'horizon_minutes':True},{'slot_minutes':1.5},{'objectives':'max_jobs'},{'search_timeout_seconds':0},{'search_timeout_seconds':True},{'use_mrv':1},{'use_mac':True,'use_backjumping':True}])
+@pytest.mark.parametrize('changes',[{'horizon_minutes':True},{'slot_minutes':1.5},{'objectives':'max_jobs'},{'search_timeout_seconds':0},{'search_timeout_seconds':True},{'use_mrv':1},{'use_forward_checking':1}])
 def test_config_type_and_combination_errors(changes,config):
     """Verify config type and combination errors.
 

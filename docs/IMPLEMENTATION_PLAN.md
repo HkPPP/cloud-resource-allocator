@@ -1,6 +1,8 @@
 # Development roadmap
 
-Milestones are ordered by dependency. Completion requires the corresponding
+The supporting helpers, Greedy pipeline, validator, objective evaluation, metrics
+and benchmark runner are implemented. CSP search and propagation remain assigned
+to the solver implementation team. Milestones below describe dependencies. Completion requires the corresponding
 behavioral tests to pass without expected-failure markers. Parameterized cases
 can be split when their implementation milestones differ.
 
@@ -16,7 +18,6 @@ can be split when their implementation milestones differ.
 | 8. Forward checking | Reversible filtering of values conflicting with current assignments. | Forward-checking tests and scenario tests with FC enabled pass. |
 | 9. MRV | Selection by feasible real-placement count, with stable input-order ties. | MRV tests and scenario tests with MRV+FC enabled pass. |
 | 10. Metrics and benchmarking | Quality and capacity-time metrics, independent result validation and measured multi-run aggregation. | `test_metrics` passes; multi-run benchmark tests verify aggregation and timing scope. |
-| 11. Advanced techniques | Conflict sets for backjumping and an explicit cumulative-resource representation for MAC. | Technique-specific behavior tests pass before either option is enabled. |
 
 ## Platform requirements
 

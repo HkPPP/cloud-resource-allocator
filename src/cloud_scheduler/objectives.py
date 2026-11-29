@@ -21,8 +21,9 @@ class Objective(ABC):
         Capacity and status validity are established independently before evaluation.
 
         Args:
-            assignments: Complete feasible assignments, keyed by job ID when a mapping
-                is required. Omitted jobs have no assignment.
+            assignments: Complete feasible sequence of Assignment records. Convert a
+                state mapping with tuple(mapping.values()); omitted jobs contribute
+                no assignment.
             jobs: Mapping from unique valid job IDs to job definitions; relationships
                 are direct edges and release times are measured in integer minutes.
 
@@ -44,18 +45,16 @@ class MaxJobs(Objective):
         """Return assignment count for this complete feasible schedule; empty -> 0.
 
         Args:
-            assignments: Complete feasible assignments, keyed by job ID when a mapping
-                is required. Omitted jobs have no assignment.
+            assignments: Complete feasible sequence of Assignment records. Convert a
+                state mapping with tuple(mapping.values()); omitted jobs contribute
+                no assignment.
             jobs: Mapping from unique valid job IDs to job definitions; relationships
                 are direct edges and release times are measured in integer minutes.
 
         Returns:
             float: Number of distinct assigned jobs; larger values are better.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Scheduled-job count is not implemented.')
+        return len(assignments)
 
 class MinWait(Objective):
     """Minimize total start-release over scheduled jobs, not average waiting time."""
@@ -66,19 +65,17 @@ class MinWait(Objective):
         """Sum nonnegative waiting minutes for assigned jobs; omitted jobs add zero.
 
         Args:
-            assignments: Complete feasible assignments, keyed by job ID when a mapping
-                is required. Omitted jobs have no assignment.
+            assignments: Complete feasible sequence of Assignment records. Convert a
+                state mapping with tuple(mapping.values()); omitted jobs contribute
+                no assignment.
             jobs: Mapping from unique valid job IDs to job definitions; relationships
                 are direct edges and release times are measured in integer minutes.
 
         Returns:
             float: Total start_minute - release_minute across assigned jobs, in minutes;
                 smaller values are better.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Total waiting time is not implemented.')
+        return sum(a.start_minute - jobs[a.job_id].release_minute for a in assignments)
 
 class MinActiveServers(Objective):
     """Minimize distinct server IDs used anywhere in the full horizon."""
@@ -89,19 +86,17 @@ class MinActiveServers(Objective):
         """Count servers with at least one assignment, regardless of overlap; empty -> 0.
 
         Args:
-            assignments: Complete feasible assignments, keyed by job ID when a mapping
-                is required. Omitted jobs have no assignment.
+            assignments: Complete feasible sequence of Assignment records. Convert a
+                state mapping with tuple(mapping.values()); omitted jobs contribute
+                no assignment.
             jobs: Mapping from unique valid job IDs to job definitions; relationships
                 are direct edges and release times are measured in integer minutes.
 
         Returns:
             float: Number of distinct server IDs hosting assignments anywhere in the
                 horizon; smaller values are better.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Active server count is not implemented.')
+        return len({a.server_id for a in assignments})
 
 def compare_schedules(left: Sequence[Assignment], right: Sequence[Assignment], jobs: Mapping[str, Job], objectives: Sequence[str]) -> int:
     """Return +1 if left is better, -1 if worse, 0 if tied, lexicographically.
@@ -129,6 +124,25 @@ def compare_schedules(left: Sequence[Assignment], right: Sequence[Assignment], j
 
     Raises:
         ValueError: Objective names are unknown, duplicated, or the ordering is empty.
-        NotImplementedError: This feature is not yet implemented.
     """
-    raise NotImplementedError('Lexicographic comparison is not implemented.')
+    if (not isinstance(objectives, Sequence) or isinstance(objectives, (str, bytes)) or not objectives
+            or any(not isinstance(name, str) or name not in _OBJECTIVES for name in objectives)):
+        raise ValueError("Objectives must be a nonempty sequence of supported names.")
+    if len(set(objectives)) != len(objectives):
+        raise ValueError("Objectives must not contain duplicates.")
+    for name in objectives:
+        objective = _OBJECTIVES[name]
+        left_value = objective.evaluate(left, jobs)
+        right_value = objective.evaluate(right, jobs)
+        if left_value != right_value:
+            left_wins = (left_value > right_value if objective.direction == Direction.MAXIMIZE
+                         else left_value < right_value)
+            return 1 if left_wins else -1
+    return 0
+
+
+_OBJECTIVES: dict[str, Objective] = {
+    "max_jobs": MaxJobs(),
+    "min_wait": MinWait(),
+    "min_active_servers": MinActiveServers(),
+}

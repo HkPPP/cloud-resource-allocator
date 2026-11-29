@@ -1,11 +1,9 @@
 import pytest
-pending = pytest.mark.xfail(reason="Feature not implemented", raises=NotImplementedError, strict=True)
 
 from cloud_scheduler.models import *
 from cloud_scheduler.evaluation.metrics import MetricsCalculator
 from cloud_scheduler.evaluation.benchmark import BenchmarkRunner
 
-@pending
 def test_quality_and_capacity_time(config):
     """Verify quality and capacity time.
 
@@ -30,7 +28,6 @@ def test_quality_and_capacity_time(config):
     assert m.storage_utilization==pytest.approx(10*15/(100*60))
     assert (m.runtime_ms,m.search_nodes,m.timed_out,m.optimality_proven)==(12.5,7,True,False)
 
-@pending
 def test_empty_denominators(config):
     """Verify empty denominators.
 
@@ -46,7 +43,6 @@ def test_empty_denominators(config):
     assert m.gpu_utilization is None and m.storage_utilization is None
     assert m.cpu_utilization==0 and m.ram_utilization==0
 
-@pending
 def test_benchmark_empty(prepared):
     """Verify benchmark empty.
 
@@ -60,7 +56,6 @@ def test_benchmark_empty(prepared):
     report=BenchmarkRunner().run([],prepared)
     assert report.runs==() and report.timeout_rate is None
 
-@pending
 def test_utilization_includes_idle_servers_and_heterogeneous_capacity(config):
     """Verify utilization includes idle servers and heterogeneous capacity.
 
@@ -79,7 +74,6 @@ def test_utilization_includes_idle_servers_and_heterogeneous_capacity(config):
     assert metrics.ram_utilization == pytest.approx(60/960)
     assert metrics.completion_rate == 1 and metrics.average_waiting_minutes == 0
 
-@pending
 def test_no_scheduled_jobs_has_zero_completion_and_undefined_wait(jobs,servers,config):
     """Verify no scheduled jobs has zero completion and undefined wait.
 
@@ -99,7 +93,6 @@ def test_no_scheduled_jobs_has_zero_completion_and_undefined_wait(jobs,servers,c
     assert metrics.completion_rate == 0 and metrics.average_waiting_minutes is None
     assert metrics.cpu_utilization == 0 and metrics.gpu_utilization == 0
 
-@pending
 @pytest.mark.parametrize('repetitions',[0,-1])
 def test_benchmark_rejects_nonpositive_repetitions(repetitions,prepared):
     """Verify benchmark rejects nonpositive repetitions.
@@ -113,3 +106,19 @@ def test_benchmark_rejects_nonpositive_repetitions(repetitions,prepared):
         None. Test assertions report behavioral failures through pytest.
     """
     with pytest.raises(ValueError): BenchmarkRunner().run([],prepared,repetitions)
+
+
+def test_all_invalid_inputs_have_undefined_completion(config):
+    """Exclude invalid submissions from completion even when there are no valid jobs.
+
+    Args:
+        config: Valid scheduling configuration.
+
+    Returns:
+        None. Invalid records are counted without supplying a completion denominator.
+    """
+    result=ScheduleResult('test',invalid_jobs=(InvalidJob(0,None,('INVALID_RECORD',),('Bad record',)),))
+    metrics=MetricsCalculator().calculate(result,[],[],config)
+    assert metrics.completion_rate is None and metrics.average_waiting_minutes is None
+    assert metrics.invalid_count==1 and metrics.unscheduled_count==0
+    assert metrics.cpu_utilization is None and metrics.gpu_utilization is None

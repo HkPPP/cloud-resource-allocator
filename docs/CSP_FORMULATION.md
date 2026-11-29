@@ -29,7 +29,3 @@ full ties return equality. Recommended max_jobs,min_wait prevents lower count
 from winning through omission. Alternative priorities can favor empty schedules.
 Branch-and-bound requires sound optimistic bounds for the full ordered vector;
 partial-schedule objective values alone are not valid general pruning bounds.
-
-Binary arc consistency does not express cumulative resource feasibility when
-three or more jobs share capacity. MAC remains optional and unimplemented until
-its global constraints or equivalent representation are explicitly designed.

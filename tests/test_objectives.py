@@ -1,10 +1,8 @@
 import pytest
-pending = pytest.mark.xfail(reason="Feature not implemented", raises=NotImplementedError, strict=True)
 
 from cloud_scheduler.models import Assignment, Job
 from cloud_scheduler.objectives import *
 
-@pending
 @pytest.mark.parametrize('objectives,expected',[(('max_jobs','min_wait'),1),(('min_wait','max_jobs'),-1)])
 def test_priority(objectives,expected):
     """Verify priority.
@@ -22,7 +20,6 @@ def test_priority(objectives,expected):
     fewer=(Assignment('a','s',0,15,0),)
     assert compare_schedules(more,fewer,jobs,objectives)==expected
 
-@pending
 def test_equal_count_lower_wait_wins(jobs):
     """Verify equal count lower wait wins.
 
@@ -38,7 +35,6 @@ def test_equal_count_lower_wait_wins(jobs):
     assert compare_schedules(early,late,mapping,('max_jobs','min_wait'))==1
     assert compare_schedules(early,early,mapping,('max_jobs','min_wait'))==0
 
-@pending
 def test_active_servers_and_empty(jobs):
     """Verify active servers and empty.
 
@@ -58,7 +54,6 @@ def test_active_servers_and_empty(jobs):
     assert MinActiveServers().evaluate(one,mapping)==1
     assert compare_schedules((),one,mapping,('min_active_servers','max_jobs'))==1
 
-@pending
 @pytest.mark.parametrize('order',[(),('unknown',),('max_jobs','max_jobs')])
 def test_invalid_objective_order_rejected(order):
     """Verify invalid objective order rejected.
@@ -72,7 +67,6 @@ def test_invalid_objective_order_rejected(order):
     """
     with pytest.raises(ValueError): compare_schedules((),(),{},order)
 
-@pending
 @pytest.mark.parametrize('objective',[MaxJobs,MinWait,MinActiveServers])
 def test_empty_objective_values(objective):
     """Verify empty objective values.
@@ -85,7 +79,6 @@ def test_empty_objective_values(objective):
     """
     assert objective().evaluate((),{}) == 0
 
-@pending
 def test_wait_uses_release_and_omits_unscheduled_jobs():
     """Verify wait uses release and omits unscheduled jobs.
 
@@ -99,7 +92,6 @@ def test_wait_uses_release_and_omits_unscheduled_jobs():
           'b':Job('b',1,1,15,deadline_minute=60)}
     assert MinWait().evaluate((Assignment('a','s',30,45,0),),jobs) == 15
 
-@pending
 def test_comparison_reverses_sign_and_ignores_assignment_order(jobs):
     """Verify comparison reverses sign and ignores assignment order.
 

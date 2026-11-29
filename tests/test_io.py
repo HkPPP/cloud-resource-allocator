@@ -58,19 +58,18 @@ def test_nonfinite_output_rejected(tmp_path):
     """
     with pytest.raises(ValueError): write_json(tmp_path/'bad.json',{'n':float('nan')})
 
-def test_semantic_loaders(repo_root):
+def test_semantic_loaders(input_files):
     """Verify semantic loaders.
 
     Args:
-        repo_root: Absolute repository root, derived from the test location rather than
-            the working directory.
+        input_files: Stable configuration, inventory and six-job input files.
 
     Returns:
         None. Test assertions report behavioral failures through pytest.
     """
-    assert load_config(repo_root/'config/default.json').slot_minutes==15
-    assert len(load_servers(repo_root/'data/servers.json'))==3
-    assert len(load_jobs(repo_root/'data/jobs.json'))==6
+    assert load_config(input_files['config']).slot_minutes==15
+    assert len(load_servers(input_files['servers']))==3
+    assert len(load_jobs(input_files['jobs']))==6
 
 def test_malformed_job_preserved(tmp_path):
     """Verify malformed job preserved.
@@ -325,19 +324,19 @@ def test_semantic_loaders_accept_bom_and_paths_with_spaces(filename, loader, pay
     assert loader(str(path)) == loader(path)
 
 
-def test_loaded_default_inputs_validate(repo_root):
-    """Connect the three loaders to per-record validation of the default batch.
+def test_loaded_example_inputs_validate(input_files):
+    """Connect the loaders to per-record validation of an isolated example batch.
 
     Args:
-        repo_root: Absolute repository root containing default example inputs.
+        input_files: Stable configuration, inventory and six-job input files.
 
     Returns:
-        None. All default submissions validate with resolved deadlines and no errors.
+        None. All example submissions validate with resolved deadlines and no errors.
     """
     from cloud_scheduler.preprocessing import validate_jobs
-    config = load_config(repo_root / 'config' / 'default.json')
-    servers = load_servers(repo_root / 'data' / 'servers.json')
-    jobs = load_jobs(repo_root / 'data' / 'jobs.json')
+    config = load_config(input_files['config'])
+    servers = load_servers(input_files['servers'])
+    jobs = load_jobs(input_files['jobs'])
     valid, invalid = validate_jobs(jobs, config)
     assert len(servers) == 3 and len(valid) == 6
     assert not invalid

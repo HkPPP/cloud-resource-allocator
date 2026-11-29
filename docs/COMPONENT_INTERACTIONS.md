@@ -7,8 +7,8 @@ Open the [PNG image](diagrams/component-interactions.png) directly, or use the
 The image displays in a standard Markdown preview without a Mermaid extension.
 
 These diagrams describe the component interfaces and planned execution flow.
-Scheduling, preprocessing, constraint checking, optimization and evaluation are
-not yet implemented; their interfaces raise `NotImplementedError`.
+The Greedy pipeline and supporting evaluation functions are implemented. CSP
+search and propagation remain unavailable and raise `NotImplementedError`.
 
 The detailed Mermaid diagrams below provide additional views and editable text
 source. Rendering those blocks requires Mermaid support. Both image formats can
@@ -72,8 +72,8 @@ Malformed individual jobs become indexed `InvalidJob` records and remain in the
 final accounting. Valid jobs with no feasible placement become `UnscheduledJob`
 records. A global configuration or inventory error aborts the run.
 
-Evaluation is a separate step after `schedule()` returns. The CLI serializes ScheduleResult as JSON. Independent evaluation is not yet
-connected; those connections above show the intended evaluation flow.
+Evaluation is a separate step after `schedule()` returns. The CLI serializes ScheduleResult as JSON. Independent validation runs before output; `--metrics` additionally computes the
+quality and utilization report.
 
 ## Inside the selected solver
 
@@ -131,8 +131,7 @@ only when both directly related jobs are scheduled. An omission consumes no
 resources and remains a valid decision even when no real placements survive.
 
 `ScheduleValidator` deliberately sits outside this interaction: it rebuilds usage
-from final assignments and never reads the solver's resource tracker. Optional
-backjumping and MAC remain unavailable until their representations are designed.
+from final assignments and never reads the solver's resource tracker.
 
 ## Benchmark reuse and test coverage
 
@@ -156,11 +155,9 @@ flowchart LR
 ```
 
 The benchmark path calls `solve(prepared)` directly rather than repeating
-`schedule()` and preprocessing. The benchmark implementation must retain original
-submission context for independent validation, including malformed records;
-`PreparedInstance` currently contains normalized jobs and errors rather than all
-original raw payloads, so that context must be passed or retained when wiring the
-runner. Only independently validated runs contribute accepted metrics. Expected
+`schedule()` and preprocessing. Pass `submissions=raw_jobs` to the benchmark runner when prepared input contains
+invalid records. This preserves original submission context for independent
+validation; all-valid input can be reconstructed from prepared jobs and indices. Only independently validated runs contribute accepted metrics. Expected
 scenario counts define expected behavior; performance results require measured runs.
 
 Tests for unavailable features use strict `xfail` limited to

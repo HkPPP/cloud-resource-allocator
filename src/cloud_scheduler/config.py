@@ -11,10 +11,7 @@ class SchedulerConfig:
     horizon/slot are positive integers (not bool); slot evenly divides horizon.
     Objectives are a nonempty tuple of unique supported names, highest priority
     first. None timeout means unlimited; otherwise use positive finite seconds.
-    All technique flags are bool. MRV, FC, backjumping and MAC default off.
-    Optional unsupported techniques must raise NotImplementedError when enabled,
-    never silently fall back to another solver. MAC and backjumping may not both
-    be enabled until their joint semantics are designed.
+    Both technique flags are bool. MRV and forward checking default off.
     """
     horizon_minutes: int = 1440
     slot_minutes: int = 15
@@ -22,8 +19,6 @@ class SchedulerConfig:
     search_timeout_seconds: float | None = None
     use_mrv: bool = False
     use_forward_checking: bool = False
-    use_backjumping: bool = False
-    use_mac: bool = False
 
     def validate(self) -> None:
         """Raise ValueError for any invalid configuration; return None otherwise.
@@ -63,8 +58,6 @@ class SchedulerConfig:
                     or timeout <= 0 or (isinstance(timeout, float) and not isfinite(timeout))):
                 raise ValueError("search_timeout_seconds must be positive and finite, or None.")
 
-        for name in ("use_mrv", "use_forward_checking", "use_backjumping", "use_mac"):
+        for name in ("use_mrv", "use_forward_checking"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean.")
-        if self.use_mac and self.use_backjumping:
-            raise ValueError("MAC and backjumping cannot both be enabled.")
