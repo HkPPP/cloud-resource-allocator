@@ -47,6 +47,45 @@ class CSPScheduler(BaseScheduler):
         }
         self._server_order_prepared = prepared
 
+    def _remaining_bounds(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState) -> tuple[int, int]:
+        """Calculate optimistic scheduling and minimum waiting-time bounds.
+
+        Args:
+            remaining: Undecided valid jobs.
+            domains: Current job-to-domain mapping.
+            state: Current schedule state.
+
+        Returns:
+            tuple[int, int]: Number of potentially schedulable jobs
+                and their combined minimum waiting time.
+        """
+        schedulable_jobs = 0
+        required_wait = 0
+
+        for job in remaining:
+            earliest_start = None
+
+            for value in domains[job.job_id]:
+                if not isinstance(value, Placement):
+                    continue
+
+                if (earliest_start is not None and value.start_minute >= earliest_start):
+                    continue
+
+                if not state.can_place(job, value):
+                    continue
+
+                earliest_start = value.start_minute
+
+                if earliest_start == job.release_minute:
+                    break
+
+            if earliest_start is not None:
+                schedulable_jobs += 1
+                required_wait += earliest_start - job.release_minute
+
+        return schedulable_jobs, required_wait
+
     def is_deadline(self) -> bool:
         """Check whether the current search has reached its deadline.
 
@@ -364,25 +403,14 @@ class CSPScheduler(BaseScheduler):
         for name, incumbent_value in zip(prepared.config.objectives, incumbent_score):
             objective = _OBJECTIVES[name]
             bound = objective.evaluate(assignments, jobs)
+
             if name == "max_jobs":
-                # Ignore conflicts between future placements. Every scheduled job
-                # must have a placement that fits the already fixed assignments.
-                for job in remaining:
-                    earliest_start = min(
-                        (
-                            value.start_minute
-                            for value in domains[job.job_id]
-                            if isinstance(value, Placement) and state.can_place(job, value)
-                        ),
-                        default=None,
-                    )
-                    if earliest_start is not None:
-                        bound += 1
-                        required_wait += earliest_start - job.release_minute
-                # If this bound ties, matching the incumbent requires scheduling
-                # every counted job, so their minimum waits are unavoidable.
+                schedulable_jobs, required_wait = self._remaining_bounds(remaining, domains, state)
+                bound += schedulable_jobs
+
             elif name == "min_wait":
                 bound += required_wait
+
             elif name != "min_active_servers":
                 return False
 
@@ -390,6 +418,7 @@ class CSPScheduler(BaseScheduler):
                 if objective.direction == Direction.MAXIMIZE:
                     return bound < incumbent_value
                 return bound > incumbent_value
+
         return True
 
     def restore_state(self, snapshot: ScheduleState, domain_snapshot: Domains) -> tuple[ScheduleState, Domains]:
