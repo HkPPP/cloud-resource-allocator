@@ -1,0 +1,224 @@
+"""Generate reproducible, validated full-day scheduling workloads."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import json
+from pathlib import Path
+import random
+from statistics import median
+
+from cloud_scheduler.config import SchedulerConfig
+from cloud_scheduler.models import Job, Placement, Server
+from cloud_scheduler.preprocessing import PreparedInstance, preprocess_inputs
+
+
+PROFILES = ("overloaded", "realistic_daily", "gpu_bottleneck", "tight_windows")
+HORIZON = 1440
+SLOT = 15
+RESOURCE_FIELDS = (
+    ("cpu", "cpu_capacity"),
+    ("ram_gb", "ram_capacity_gb"),
+    ("gpu", "gpu_capacity"),
+    ("storage_gb", "storage_capacity_gb"),
+)
+
+
+def make_servers(profile: str) -> tuple[Server, ...]:
+    """Build a shared inventory, reducing GPU capacity for the GPU profile.
+
+    Args:
+        profile: One of the four supported workload names.
+
+    Returns:
+        tuple[Server, ...]: Two GPU servers followed by four CPU-only servers;
+            every server has 16 CPU cores, 64 GB RAM and 1,000 GB storage.
+    """
+    gpu_count = 1 if profile == "gpu_bottleneck" else 2
+    return tuple(
+        Server(f"gpu-{i + 1}", 16, 64, gpu_count, 1000) for i in range(2)
+    ) + tuple(Server(f"cpu-{i + 1}", 16, 64, 0, 1000) for i in range(4))
+
+
+def make_jobs(profile: str, rng: random.Random, servers: tuple[Server, ...]) -> list[Job]:
+    """Create 100 jobs with profile-specific demands and legal time windows.
+
+    Args:
+        profile: Workload controlling resource mix, arrivals, durations and slack.
+        rng: Private seeded generator used for all draws and the final shuffle.
+        servers: Inventory used to select compatible pins for five jobs.
+
+    Returns:
+        list[Job]: Exactly 100 jobs in a single saved shuffle order; times are
+            slot-aligned and each job individually fits at least one server.
+    """
+    jobs = []
+    for index in range(100):
+        gpu = 0
+        if profile == "overloaded":
+            cpu, ram = rng.choice(((16, 16), (12, 24), (8, 64)))
+            duration = rng.choice((240, 300, 360))
+            slack = rng.choice((60, 120, 240))
+            if index < 20:
+                gpu = rng.choice((1, 2))
+        elif profile == "gpu_bottleneck":
+            gpu = int(index < 60)
+            cpu, ram = rng.choice(((2, 8), (4, 16), (4, 24)))
+            duration = rng.choice((120, 180, 240)) if gpu else rng.choice((30, 60, 90))
+            slack = rng.choice((60, 120, 240))
+        else:
+            cpu, ram = rng.choice(((8, 8), (2, 32), (4, 16), (2, 8)))
+            gpu = int(index % 7 == 0)
+            if profile == "tight_windows":
+                cpu, ram = rng.choice(((12, 16), (4, 48), (8, 32), (8, 16)))
+                duration = rng.choice((30, 60, 90))
+                slack = rng.choice((0, 0, 15, 30))
+            else:
+                duration = rng.choices((30, 60, 120, 240), weights=(35, 35, 20, 10))[0]
+                slack = rng.choice((60, 120, 240, 360))
+
+        latest_release_slot = (HORIZON - duration - slack) // SLOT
+        if profile == "tight_windows":
+            # Five batches spanning the day; each batch contains 20 jobs.
+            release_slot = (0, 24, 40, 56, 80)[index // 20]
+        elif index < 20:
+            # A background population samples all legal release slots.
+            release_slot = rng.randint(0, latest_release_slot)
+        else:
+            # Morning and afternoon peaks, bounded without changing window slack.
+            center = rng.choice((36, 60))
+            release_slot = max(0, min(latest_release_slot, center + rng.randint(-6, 6)))
+        release = release_slot * SLOT
+        job = Job(
+            job_id=f"{profile}-{index + 1:03d}", cpu=cpu, ram_gb=ram,
+            gpu=gpu, storage_gb=rng.choice((10, 25, 50)),
+            duration_minutes=duration, release_minute=release,
+            deadline_minute=release + duration + slack,
+        )
+        # A small identical pin fraction; affinity is left to correctness tests
+        # so these profiles isolate load, specialization and time flexibility.
+        if index % 20 == 0:
+            eligible = [server for server in servers if server.supports(job)]
+            job = Job(**(asdict(job) | {"required_server_id": rng.choice(eligible).server_id}))
+        jobs.append(job)
+    rng.shuffle(jobs)
+    return jobs
+
+
+def summarize(prepared: PreparedInstance) -> dict:
+    """Measure resource pressure and window flexibility without running a solver.
+
+    Args:
+        prepared: Validated instance with resolved windows and initial domains.
+
+    Returns:
+        dict: Resource-minute pressure, peak compulsory resource pressure, hourly
+            release counts, job mix, window slack, and real domain sizes. Daily
+            pressure uses all inventory capacity, including idle periods.
+    """
+    pressure = {}
+    compulsory_pressure = {}
+    for demand, capacity in RESOURCE_FIELDS:
+        total_capacity = sum(getattr(server, capacity) for server in prepared.servers)
+        requested = sum(getattr(job, demand) * job.duration_minutes for job in prepared.jobs)
+        pressure[demand] = requested / (total_capacity * HORIZON) if total_capacity else None
+        # A job must run in [latest_start, earliest_end), if that interval exists.
+        peak = max(
+            sum(getattr(job, demand) for job in prepared.jobs
+                if job.latest_start() <= minute < job.release_minute + job.duration_minutes)
+            for minute in range(0, HORIZON, SLOT)
+        )
+        compulsory_pressure[demand] = peak / total_capacity if total_capacity else None
+    slacks = [job.latest_start() - job.release_minute for job in prepared.jobs]
+    domain_sizes = [sum(isinstance(value, Placement) for value in values)
+                    for _, values in prepared.domains]
+    return {
+        "daily_resource_pressure": pressure,
+        "peak_compulsory_resource_pressure": compulsory_pressure,
+        "hourly_release_counts": [sum(job.release_minute // 60 == hour for job in prepared.jobs)
+                                  for hour in range(24)],
+        "gpu_job_count": sum(job.gpu > 0 for job in prepared.jobs),
+        "pinned_job_count": sum(job.required_server_id is not None for job in prepared.jobs),
+        "slack_minutes": {"min": min(slacks), "median": median(slacks), "max": max(slacks)},
+        "real_domain_sizes": {"min": min(domain_sizes), "median": median(domain_sizes),
+                              "max": max(domain_sizes)},
+    }
+
+
+def generate_scenario(profile: str, seed: int) -> dict:
+    """Generate and validate one bundle before it can be written to disk.
+
+    Args:
+        profile: Supported workload name.
+        seed: Integer seed used independently for this profile.
+
+    Returns:
+        dict: JSON-compatible config, servers, shuffled jobs and generation metadata.
+
+    Raises:
+        ValueError: Profile is unknown, a job is invalid or has no real placement,
+            or a deliberate resource bottleneck was not achieved.
+    """
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown profile: {profile}")
+    servers = make_servers(profile)
+    jobs = make_jobs(profile, random.Random(seed), servers)
+    config = SchedulerConfig(
+        horizon_minutes=HORIZON, slot_minutes=SLOT,
+        objectives=("max_jobs", "min_wait", "min_active_servers"),
+        search_timeout_seconds=30,
+    )
+    prepared = preprocess_inputs(jobs, servers, config)
+    if prepared.invalid_jobs or len(prepared.jobs) != 100:
+        raise ValueError(f"Invalid generated jobs: {prepared.invalid_jobs}")
+    if any(not any(isinstance(value, Placement) for value in values)
+           for _, values in prepared.domains):
+        raise ValueError("Every generated job must have an individual legal placement.")
+    summary = summarize(prepared)
+    if profile == "overloaded" and summary["daily_resource_pressure"]["cpu"] <= 1:
+        raise ValueError("Overloaded workload must exceed daily CPU capacity.")
+    if profile == "gpu_bottleneck":
+        pressure = summary["daily_resource_pressure"]
+        if not (pressure["gpu"] > 1 and pressure["cpu"] < 1 and pressure["ram_gb"] < 1):
+            raise ValueError("GPU workload must overload GPUs with spare daily CPU/RAM capacity.")
+    return {
+        "config": asdict(config), "servers": [asdict(server) for server in servers],
+        "jobs": [asdict(job) for job in jobs],
+        "metadata": {
+            "profile": profile, "seed": seed, "generator_version": 1,
+            "job_count": 100, "shuffle": "once during generation; preserve saved order",
+            "relationships": "five compatible pins; no co-location or anti-affinity edges",
+            "summary": summary,
+        },
+    }
+
+
+def main() -> None:
+    """Write all four bundles to an explicit or repository-relative destination.
+
+    Args:
+        None. Reads --output-dir and --seed from the command line.
+
+    Returns:
+        None: Writes UTF-8 JSON with LF newlines and prints pressure summaries.
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path,
+                        default=Path(__file__).resolve().parents[1] / "data" / "scenarios")
+    parser.add_argument("--seed", type=int, default=20261129)
+    args = parser.parse_args()
+    # Build all bundles before writing, so validation failures leave existing files alone.
+    bundles = [(profile, generate_scenario(profile, args.seed + index))
+               for index, profile in enumerate(PROFILES)]
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for profile, bundle in bundles:
+        path = args.output_dir / f"{profile}.json"
+        with path.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
+        pressure = bundle["metadata"]["summary"]["daily_resource_pressure"]
+        print(f"{profile}: 100 valid jobs; CPU pressure={pressure['cpu']:.2f}, "
+              f"GPU pressure={pressure['gpu']:.2f}; {path}")
+
+
+if __name__ == "__main__":
+    main()

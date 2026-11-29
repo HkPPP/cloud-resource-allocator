@@ -102,6 +102,15 @@ for tests; the CLI accepts separate files, not bundle files.
 
 ## Scenario expectations
 
+Small correctness scenarios live in `tests/fixtures/scenarios/`. The
+`data/scenarios/` contains four generated full-day performance workloads with
+100 jobs each. See the [workload guide](data/scenarios/README.md) for generation,
+inventories, resource pressure and bundle usage.
+
+Run the two-stage algorithm comparison with the
+[evaluation notebook](evaluation/scenario_evaluation.ipynb); see
+[evaluation setup and report outputs](evaluation/README.md).
+
 All bundles have three servers, 5–8 jobs, a 1440-minute horizon and 15-minute slots.
 The counts below define expected test outcomes. They are not benchmark measurements.
 

@@ -48,7 +48,8 @@ execution. Serializer tests cover every result field and reject nonfinite number
 
 Tests verify observable outcomes rather than private array or trail layouts.
 Small prepared-input fixtures declare candidate domains explicitly. Scenario
-expected values define acceptance criteria, separate from benchmark measurements.
+bundles in `tests/fixtures/scenarios/` contain expected values that define
+acceptance criteria, separate from benchmark measurements.
 The GPU fixture's shared [0,15) deadline ensures that sequential execution cannot
 hide the Greedy baseline's suboptimal placement. CSP tests allow different
 assignments when objective scores tie.
@@ -61,6 +62,10 @@ scheduled jobs have `average_waiting_minutes=None`. Resource utilization is
 horizon. Internal rates are fractions, with percentages reserved for presentation.
 
 ## Performance evaluation
+
+Reserve `data/scenarios/` for full-day performance workloads. Small correctness
+fixtures remain in `tests/fixtures/scenarios/` so benchmark size and server
+inventories can change without changing regression expectations.
 
 Benchmark tests verify aggregation and data integrity. A single-run `timed_out`
 boolean becomes `timeout_rate = timed_out_runs / total_runs`; an empty benchmark
