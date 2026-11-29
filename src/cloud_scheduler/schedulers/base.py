@@ -59,8 +59,4 @@ class BaseScheduler(ABC):
             ScheduleResult: Final indexed classifications from prepared input; runtime
                 excludes preprocessing and interrupted searches cannot claim proven
                 optimality.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Strategy is not implemented.')

@@ -2,10 +2,10 @@
 from time import perf_counter
 from typing import Mapping, Sequence
 from .base import BaseScheduler
-from ..models import Assignment, DomainValue, Job, ScheduleResult, UnscheduledJob
+from ..models import Assignment, DomainValue, Job, Placement, ScheduleResult, UNASSIGNED, UnscheduledJob
+from ..objectives import Direction, _OBJECTIVES, compare_schedules
 from ..preprocessing import PreparedInstance
 from ..state import ScheduleState
-from ..models import Placement, UNASSIGNED
 
 Domains = dict[str, tuple[DomainValue, ...]]
 
@@ -29,17 +29,73 @@ class CSPScheduler(BaseScheduler):
         self._server_order: dict[str, int] = {}
         self._server_order_prepared: PreparedInstance | None = None
         self._best_assignments: dict[str, Assignment] = {}
+        self._best_score: int | None = None
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
 
     def _prepare_servers(self, prepared: PreparedInstance) -> None:
+        """Cache deterministic server order for the prepared input.
+
+        Args:
+            prepared: Immutable input whose server inventory defines tie order.
+
+        Returns:
+            None. Updates the cached server order and its prepared input.
+        """
         self._server_order = {
             server.server_id: index for index, server in enumerate(prepared.servers)
         }
         self._server_order_prepared = prepared
 
+    def _remaining_bounds(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState) -> tuple[int, int]:
+        """Calculate optimistic scheduling and minimum waiting-time bounds.
+
+        Args:
+            remaining: Undecided valid jobs.
+            domains: Current job-to-domain mapping.
+            state: Current schedule state.
+
+        Returns:
+            tuple[int, int]: Number of potentially schedulable jobs
+                and their combined minimum waiting time.
+        """
+        schedulable_jobs = 0
+        required_wait = 0
+
+        for job in remaining:
+            earliest_start = None
+
+            for value in domains[job.job_id]:
+                if not isinstance(value, Placement):
+                    continue
+
+                if (earliest_start is not None and value.start_minute >= earliest_start):
+                    continue
+
+                if not state.can_place(job, value):
+                    continue
+
+                earliest_start = value.start_minute
+
+                if earliest_start == job.release_minute:
+                    break
+
+            if earliest_start is not None:
+                schedulable_jobs += 1
+                required_wait += earliest_start - job.release_minute
+
+        return schedulable_jobs, required_wait
+
     def is_deadline(self) -> bool:
+        """Check whether the current search has reached its deadline.
+
+        Args:
+            None.
+
+        Returns:
+            bool: True when a configured deadline has expired; otherwise False.
+        """
         return (self._deadline is not None and perf_counter() >= self._deadline)
 
     def solve(self, prepared: PreparedInstance) -> ScheduleResult:
@@ -294,7 +350,7 @@ class CSPScheduler(BaseScheduler):
 
     def update_best_solution(self, assignments: Mapping[str, Assignment], prepared: PreparedInstance) -> None:
         """Compare only complete feasible decisions lexicographically and snapshot winners.
-        Never retain an alias to mutable state; equal scores need not replace incumbent.
+        Keep the existing incumbent on equal scores.
 
         Args:
             assignments: Complete feasible assignments, keyed by job ID when a mapping
@@ -306,11 +362,15 @@ class CSPScheduler(BaseScheduler):
         Returns:
             None: Replaces the private incumbent with a detached snapshot only when this
                 complete feasible schedule improves its lexicographic score.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.update_best_solution is not implemented.')
+        snapshot = dict(assignments)
+        candidate = tuple(snapshot.values())
+        jobs = {job.job_id: job for job in prepared.jobs}
+        objectives = prepared.config.objectives
+        if self._best_score is not None and compare_schedules(candidate, tuple(self._best_assignments.values()), jobs, objectives) <= 0:
+            return
+        score = tuple(_OBJECTIVES[name].evaluate(candidate, jobs) for name in objectives)
+        self._best_assignments, self._best_score = snapshot, score
 
     def should_prune(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> bool:
         """Use admissible bounds against incumbent, respecting each objective direction.
@@ -329,11 +389,33 @@ class CSPScheduler(BaseScheduler):
         Returns:
             bool: True only when an admissible objective bound proves this branch cannot
                 improve the incumbent; otherwise False.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.should_prune is not implemented.')
+        if self._best_score is None:
+            return False
+
+        assignments = tuple(state.get_assignments().values())
+        jobs = {job.job_id: job for job in prepared.jobs}
+        required_wait = 0
+        for name, incumbent_value in zip(prepared.config.objectives, self._best_score):
+            objective = _OBJECTIVES[name]
+            bound = objective.evaluate(assignments, jobs)
+
+            if name == "max_jobs":
+                schedulable_jobs, required_wait = self._remaining_bounds(remaining, domains, state)
+                bound += schedulable_jobs
+
+            elif name == "min_wait":
+                bound += required_wait
+
+            elif name != "min_active_servers":
+                return False
+
+            if bound != incumbent_value:
+                if objective.direction == Direction.MAXIMIZE:
+                    return bound < incumbent_value
+                return bound > incumbent_value
+
+        return True
 
     def restore_state(self, snapshot: ScheduleState, domain_snapshot: Domains) -> tuple[ScheduleState, Domains]:
         """Return restored independent state/domains, exactly matching the branch snapshot.
