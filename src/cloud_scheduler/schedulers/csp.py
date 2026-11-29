@@ -258,9 +258,14 @@ class CSPScheduler(BaseScheduler):
 
         Raises:
             ValueError: There are no remaining undecided jobs.
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.select_next_job is not implemented.')
+        if not remaining:
+            raise ValueError("There are no remaining undecided jobs.")
+        if not use_mrv:
+            return remaining[0]
+
+        return min(remaining, 
+                   key=lambda job: sum(1 for value in domains[job.job_id] if isinstance(value, Placement) and state.can_place(job, value)))
 
     def order_domain_values(self, job: Job, domains: Domains, prepared: PreparedInstance) -> tuple[DomainValue, ...]:
         """Return candidates by ascending start then input server order, UNASSIGNED last.
@@ -284,23 +289,12 @@ class CSPScheduler(BaseScheduler):
 
         values = domains[job.job_id]
 
-        placements = [
-            value for value in values
-            if isinstance(value, Placement)
-        ]
+        placements = [value for value in values if isinstance(value, Placement)]
 
-        ordered_placements = sorted(
-            placements,
-            key=lambda placement: (
-                placement.start_minute,
-                self._server_order[placement.server_id],
-            ),
-        )
+        ordered_placements = sorted(placements,
+            key=lambda placement: (placement.start_minute, self._server_order[placement.server_id]))
 
-        omission_values = [
-            value for value in values
-            if value is UNASSIGNED
-        ]
+        omission_values = [value for value in values if value is UNASSIGNED]
 
         return tuple(ordered_placements + omission_values)
 
@@ -319,11 +313,13 @@ class CSPScheduler(BaseScheduler):
         Returns:
             Domains: New domain mapping with conflicts against current assignments
                 removed and UNASSIGNED retained; the supplied mapping remains unchanged.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.forward_check is not implemented.')
+        filtered = domains.copy()
+        for job in remaining:
+            filtered[job.job_id] = tuple(
+                value for value in domains[job.job_id] 
+                if value is UNASSIGNED or (isinstance(value, Placement) and state.can_place(job, value)))
+        return filtered
 
     def propagate_constraints(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> Domains:
         """Dispatch enabled propagation without losing valid completions.
@@ -340,13 +336,12 @@ class CSPScheduler(BaseScheduler):
                 identities.
 
         Returns:
-            Domains: Domains after the configured sound propagation; unsupported
-                optional representations remain unavailable.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
+            Domains: Filtered domains when forward checking is enabled. Otherwise,
+                returns the original domain mapping.
         """
-        raise NotImplementedError('CSPScheduler.propagate_constraints is not implemented.')
+        if prepared.config.use_forward_checking:
+            return self.forward_check(remaining, domains, state)
+        return domains
 
     def update_best_solution(self, assignments: Mapping[str, Assignment], prepared: PreparedInstance) -> None:
         """Compare only complete feasible decisions lexicographically and snapshot winners.
