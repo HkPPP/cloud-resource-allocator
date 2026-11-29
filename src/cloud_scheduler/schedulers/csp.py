@@ -29,6 +29,7 @@ class CSPScheduler(BaseScheduler):
         self._server_order: dict[str, int] = {}
         self._server_order_prepared: PreparedInstance | None = None
         self._best_assignments: dict[str, Assignment] = {}
+        self._best_score: int | None = None
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
@@ -366,7 +367,7 @@ class CSPScheduler(BaseScheduler):
         candidate = tuple(snapshot.values())
         jobs = {job.job_id: job for job in prepared.jobs}
         objectives = prepared.config.objectives
-        incumbent = getattr(self, "_best_assignments", None)
+        incumbent = self._best_assignments
         if incumbent is not None and compare_schedules(
             candidate, tuple(incumbent.values()), jobs, objectives
         ) <= 0:
@@ -393,7 +394,7 @@ class CSPScheduler(BaseScheduler):
             bool: True only when an admissible objective bound proves this branch cannot
                 improve the incumbent; otherwise False.
         """
-        incumbent_score = getattr(self, "_best_score", None)
+        incumbent_score = self._best_score
         if incumbent_score is None:
             return False
 
