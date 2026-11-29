@@ -1,5 +1,6 @@
 """Measured metrics contracts; no fabricated values or benchmarks."""
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Sequence
 from ..config import SchedulerConfig
 from ..models import Job, ScheduleResult, Server
@@ -54,6 +55,32 @@ class MetricsCalculator:
                 None, not zero.
 
         Raises:
-            NotImplementedError: This feature is not yet implemented.
+            ValueError: An assignment refers to a job absent from the valid input.
         """
-        raise NotImplementedError('Measured metrics is not implemented.')
+        job_map = {job.job_id: job for job in jobs}
+        if any(a.job_id not in job_map for a in result.assignments):
+            raise ValueError("Assignments must refer to the supplied valid jobs.")
+        count = len(result.assignments)
+        wait = sum(a.start_minute - job_map[a.job_id].release_minute
+                   for a in result.assignments)
+        utilizations = []
+        for demand_field, capacity_field in (
+            ("cpu", "cpu_capacity"), ("ram_gb", "ram_capacity_gb"),
+            ("gpu", "gpu_capacity"), ("storage_gb", "storage_capacity_gb"),
+        ):
+            used = sum((Fraction(str(getattr(job_map[a.job_id], demand_field)))
+                        * (a.end_minute - a.start_minute) for a in result.assignments),
+                       Fraction())
+            available = sum((Fraction(str(getattr(server, capacity_field)))
+                             * config.horizon_minutes for server in servers), Fraction())
+            utilizations.append(float(used / available) if available else None)
+        return MetricsReport(
+            completion_rate=count / len(jobs) if jobs else None,
+            average_waiting_minutes=wait / count if count else None,
+            unscheduled_count=len(result.unscheduled_jobs),
+            invalid_count=len(result.invalid_jobs),
+            cpu_utilization=utilizations[0], ram_utilization=utilizations[1],
+            gpu_utilization=utilizations[2], storage_utilization=utilizations[3],
+            runtime_ms=result.runtime_ms, search_nodes=result.search_nodes,
+            timed_out=result.timed_out, optimality_proven=result.optimality_proven,
+        )

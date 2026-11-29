@@ -8,12 +8,11 @@ from ..state import ScheduleState
 Domains = dict[str, tuple[DomainValue, ...]]
 
 class CSPScheduler(BaseScheduler):
-    """One configurable solver: BT, FC, MRV+FC; backjumping/MAC are optional.
+    """One configurable solver supporting BT, FC and MRV+FC.
 
     Search includes UNASSIGNED. Singleton UNASSIGNED domains are valid. Track the
     best complete feasible incumbent and use admissible lexicographic bounds.
-    MAC needs an explicit cumulative-resource representation: binary AC alone
-    cannot enforce simultaneous CPU/RAM/GPU/storage sums."""
+    Resource constraints are cumulative across all simultaneously assigned jobs."""
 
     def solve(self, prepared: PreparedInstance) -> ScheduleResult:
         """Create private state/domains and best incumbent; dispatch configured techniques.
@@ -129,8 +128,7 @@ class CSPScheduler(BaseScheduler):
 
     def propagate_constraints(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> Domains:
         """Dispatch enabled propagation without losing valid completions.
-        MAC requires an explicit cumulative constraint representation; binary
-        arc consistency alone does not establish resource feasibility.
+        Apply forward checking only when enabled; otherwise retain the domains.
 
         Args:
             remaining: Undecided valid jobs in their original relative input order.

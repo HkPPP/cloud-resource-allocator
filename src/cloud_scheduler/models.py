@@ -148,9 +148,10 @@ class Job:
 
         Raises:
             ValueError: The deadline has not been resolved from configuration.
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Latest start is not implemented.')
+        if self.deadline_minute is None:
+            raise ValueError("Job deadline must be resolved before computing latest start.")
+        return self.deadline_minute - self.duration_minutes
 
     def resource_requirements(self) -> ResourceVector:
         """Return the job's four demands without considering any server or time.
@@ -179,11 +180,8 @@ class Job:
         Returns:
             tuple[int, int]: Start and exclusive end minute, representing [start, start
                 + duration).
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('Interval endpoints is not implemented.')
+        return start_minute, start_minute + self.duration_minutes
 
 @dataclass(frozen=True)
 class Placement:

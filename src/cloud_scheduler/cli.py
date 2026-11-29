@@ -1,6 +1,10 @@
 """Command-line interface for scheduling configuration and execution."""
 import argparse
+from dataclasses import asdict
+import json
+from .evaluation.metrics import MetricsCalculator
 from .io import load_config, load_jobs, load_servers, serialize_result
+from .preprocessing import validate_jobs
 from .schedulers.csp import CSPScheduler
 from .schedulers.greedy import GreedyScheduler
 
@@ -9,7 +13,8 @@ def main(argv: list[str] | None = None) -> int:
 
     Unavailable features exit with status 2 and an explanatory message.
     File and validation errors receive concise messages. Successful execution
-    prints one complete JSON ScheduleResult to standard output. Unsupported
+    prints one complete JSON ScheduleResult to standard output. --metrics adds
+    independently validated schedule-quality and utilization metrics. Unsupported
     algorithms retain the explicit unavailable-feature error path.
 
     Args:
@@ -29,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs", default="data/jobs.json")
     parser.add_argument("--servers", default="data/servers.json")
     parser.add_argument("--algorithm", choices=("greedy", "csp"), default="greedy")
+    parser.add_argument("--metrics", action="store_true",
+                        help="Include quality and full-horizon utilization metrics in JSON output")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
@@ -36,7 +43,16 @@ def main(argv: list[str] | None = None) -> int:
         servers = load_servers(args.servers)
         scheduler = GreedyScheduler() if args.algorithm == "greedy" else CSPScheduler()
         result = scheduler.schedule(jobs, servers, config)
-        print(serialize_result(result))
+        output = serialize_result(result)
+        if args.metrics:
+            valid_jobs, _ = validate_jobs(jobs, config)
+            invalid_ids = {record.job_id for record in result.invalid_jobs}
+            valid_jobs = tuple(job for job in valid_jobs if job.job_id not in invalid_ids)
+            metrics = MetricsCalculator().calculate(result, valid_jobs, servers, config)
+            payload = json.loads(output)
+            payload["metrics"] = asdict(metrics)
+            output = json.dumps(payload, indent=2, ensure_ascii=True, allow_nan=False)
+        print(output)
         return 0
     except (NotImplementedError, TypeError, ValueError, OSError) as error:
         parser.exit(2, f"{error}\n")

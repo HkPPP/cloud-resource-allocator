@@ -112,3 +112,32 @@ def state_factory(servers, config):
         from cloud_scheduler.state import ScheduleState
         return ScheduleState(prepared)
     return create
+
+
+@pytest.fixture
+def input_files(tmp_path):
+    """Write stable six-job CLI inputs independent of editable demonstration data.
+
+    Args:
+        tmp_path: Isolated directory containing the test input files.
+
+    Returns:
+        dict[str, Path]: Explicit config, jobs and servers paths for deterministic tests.
+    """
+    import json
+    payloads = {
+        'config': {'horizon_minutes':60,'slot_minutes':15},
+        'servers': [
+            {'server_id':'gpu','cpu_capacity':4,'ram_capacity_gb':16,'gpu_capacity':1},
+            {'server_id':'cpu','cpu_capacity':4,'ram_capacity_gb':16},
+            {'server_id':'small','cpu_capacity':2,'ram_capacity_gb':8},
+        ],
+        'jobs': [{'job_id':f'j{i}','cpu':1,'ram_gb':1,'duration_minutes':15}
+                 for i in range(1,7)],
+    }
+    paths = {}
+    for name, value in payloads.items():
+        path = tmp_path / f'{name}.json'
+        path.write_text(json.dumps(value),encoding='utf-8')
+        paths[name] = path
+    return paths

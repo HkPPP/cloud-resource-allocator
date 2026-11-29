@@ -25,13 +25,22 @@ class BaseScheduler(ABC):
                 and solving.
 
         Raises:
-            ValueError: Configuration or server inventory is invalid. Individual
-                job errors are returned in the result.
+            ValueError: Global inputs are invalid or the solver output fails
+                independent validation. Individual job errors remain in the result.
         """
         start = perf_counter()
         prepared = preprocess_inputs(jobs, servers, config)
         result = self.solve(prepared)
-        return replace(result, runtime_ms=(perf_counter() - start) * 1000)
+        elapsed_ms = (perf_counter() - start) * 1000
+        # Keep independent verification outside measured scheduling runtime.
+        from ..evaluation.validator import ScheduleValidator
+
+        report = ScheduleValidator().validate_schedule(result, jobs, servers, config)
+        if not report.valid:
+            raise ValueError("Scheduler produced an invalid schedule: " + "; ".join(
+                (*report.errors, *report.constraint_violations)))
+        return replace(result, runtime_ms=elapsed_ms,
+                       statistics={**result.statistics, "timing_scope": "schedule"})
 
     @abstractmethod
     def solve(self, prepared: PreparedInstance) -> ScheduleResult:

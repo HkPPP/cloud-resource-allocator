@@ -8,9 +8,11 @@ The project is in active development. JSON input loading, input validation,
 preprocessing, initial domain generation, constraint checking, resource tracking
 and Greedy First-Fit scheduling are available through the Python API and CLI.
 Successful CLI runs print an indented JSON ScheduleResult and exit with status 0.
-CSP search, objective evaluation, independent schedule validation, metrics and
-benchmarking remain unavailable and raise `NotImplementedError`. Benchmark
-results are not yet available.
+Independent schedule validation, objective evaluation, metrics and benchmarking
+are implemented. Results are validated before the CLI prints them; add
+`--metrics` to include quality and full-horizon utilization values in the output.
+CSP search remains unimplemented and raises `NotImplementedError`. No performance
+comparison results have been published.
 
 ## Setup on Ubuntu
 
@@ -69,9 +71,7 @@ See [architecture](docs/ARCHITECTURE.md),
   "objectives": ["max_jobs", "min_wait"],
   "search_timeout_seconds": 30,
   "use_mrv": false,
-  "use_forward_checking": false,
-  "use_backjumping": false,
-  "use_mac": false
+  "use_forward_checking": false
 }
 ```
 
@@ -79,13 +79,14 @@ Time uses integer minutes and half-open intervals. Slots divide the horizon.
 Objectives are unique supported names in priority order: `max_jobs`, `min_wait`,
 `min_active_servers`. Prefer `max_jobs` first: putting a minimization objective
 first can intentionally favor scheduling no jobs. JSON arrays become immutable
-tuples during semantic loading. Optional advanced flags remain unavailable.
+tuples during semantic loading. MRV and forward checking apply to the CSP solver once implemented.
 
 Run Greedy from the repository root with either entry point:
 
 ```text
 python -m cloud_scheduler --algorithm greedy --config config/default.json --jobs data/jobs.json --servers data/servers.json
 python main.py --algorithm greedy
+python main.py --algorithm greedy --metrics
 ```
 
 Here `python` means the venv interpreter shown above. The installed
@@ -119,8 +120,10 @@ assignments may differ on tied scores. See the bundle's `expected` fields.
 ## Development roadmap
 
 The Greedy pipeline, including input validation, domain generation and CLI output,
-is implemented. Next milestones are independent schedule validation, CSP search,
-objective optimization, metrics and benchmarking.
+is implemented. The supporting model helpers, objective comparisons, independent
+validator, metrics and benchmark runner are complete. The remaining algorithm
+work is CSP backtracking, incumbent management, branch-and-bound, forward checking
+and MRV.
 
 See the [development roadmap](docs/IMPLEMENTATION_PLAN.md) for acceptance criteria.
 Tests for unavailable functionality use strict `xfail` limited to
