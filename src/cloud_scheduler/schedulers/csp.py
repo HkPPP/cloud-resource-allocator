@@ -147,14 +147,16 @@ class CSPScheduler(BaseScheduler):
             if self.is_deadline():
                 raise TimeoutError("Search deadline reached")
 
-            if value is not UNASSIGNED and not isinstance(value, Placement):
+            placed = False
+
+            if isinstance(value, Placement):
+                if not state.can_place(job, value):
+                    continue
+                state.place(job, value)
+                placed = True
+
+            elif value is not UNASSIGNED:
                 raise ValueError(f"Unexpected domain value: {value!r}")
-
-            placed = isinstance(value, Placement) and state.can_place(job, value)
-            if not placed:
-                continue
-
-            state.place(job, value)
 
             try:
                 # The selected job is now decided for this branch.
