@@ -54,7 +54,11 @@ def test_scenario_shapes(repo_root):
     Returns:
         None. Test assertions report behavioral failures through pytest.
     """
-    for path in (repo_root/'data/scenarios').glob('*.json'):
+    paths = sorted((repo_root/'tests/fixtures/scenarios').glob('*.json'))
+    assert {path.stem for path in paths} == {
+        'simple', 'greedy_failure', 'gpu_scarcity', 'high_demand', 'time_constraints'
+    }
+    for path in paths:
         value=json.loads(path.read_text(encoding='utf-8'))
         assert len(value['servers'])==3
         assert 5<=len(value['jobs'])<=8

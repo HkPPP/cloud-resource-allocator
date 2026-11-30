@@ -26,7 +26,7 @@ def test_small_optimal_scenarios(name,mrv,fc,repo_root):
     Returns:
         None. Test assertions report behavioral failures through pytest.
     """
-    d=json.loads((repo_root/'data'/'scenarios'/f'{name}.json').read_text(encoding="utf-8"))
+    d=json.loads((repo_root/'tests'/'fixtures'/'scenarios'/f'{name}.json').read_text(encoding="utf-8"))
     cfg=SchedulerConfig(**(d['config']|{'objectives':tuple(d['config']['objectives'])}))
     cfg=replace(cfg,use_mrv=mrv,use_forward_checking=fc)
     ss=[Server(**s) for s in d['servers']]

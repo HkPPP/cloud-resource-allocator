@@ -137,7 +137,7 @@ from final assignments and never reads the solver's resource tracker.
 
 ```mermaid
 flowchart LR
-    scenario["Scenario inputs<br/>data/scenarios/*.json<br/>Expected test outcomes"]
+    scenario["Scenario inputs<br/>tests/fixtures/scenarios/*.json<br/>Expected test outcomes"]
     prepare["Preprocess once"]
     prepared["Immutable PreparedInstance"]
     runner["BenchmarkRunner.run<br/>Repeat each selected solve<br/>Exclude preparation from solve timing"]
