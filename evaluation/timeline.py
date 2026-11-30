@@ -143,7 +143,7 @@ def diagnose_omissions(bundle: dict, result: dict) -> dict:
                     reasons.append("pinning")
                 if any(Decimal(str(job.get(resource, 0))) > Decimal(str(server.get(capacity, 0)))
                        for resource, capacity in RESOURCES.items()):
-                    reasons.append("individual hardware capacity")
+                    reasons.append("Job exceeds server capacity")
                 for other_id, assignment in assignments.items():
                     other = jobs[other_id]
                     if ((other_id in job.get("same_server_as", ())
@@ -184,3 +184,72 @@ def diagnose_omissions(bundle: dict, result: dict) -> dict:
         })
     return {"jobs": summaries, "candidates": candidates,
             "blocking_counts": dict(reason_counts)}
+
+
+def aggregate_omissions(bundles: dict, observations: list[dict], include_greedy: bool = True) -> dict:
+    """Combine omission diagnostics across the actual recorded configurations.
+
+    Args:
+        bundles: Scenario-name-to-original-workload mapping, checked against hashes.
+        observations: Saved experiment rows; only independently valid results count.
+        include_greedy: Include Greedy as well as the recorded CSP configurations.
+
+    Returns:
+        dict: Total and per-scenario candidate rejection counts, per-run coverage
+            and per-job diagnostics. Runs with no omissions still count in coverage.
+            Unrecorded scenario/configuration combinations are never synthesized.
+
+    Raises:
+        ValueError: A scenario/configuration pair occurs more than once, which would
+            silently double-count a single-run experiment.
+    """
+    totals, by_scenario = Counter(), {}
+    runs, jobs, seen = [], [], set()
+    for row in observations:
+        if row["status"] != "ok" or (not include_greedy and row["variant"] == "Greedy"):
+            continue
+        identity = (row["scenario"], row["configuration"])
+        if identity in seen:
+            raise ValueError(f"Duplicate recorded configuration: {identity}")
+        seen.add(identity)
+        diagnostic = diagnose_omissions(bundles[row["scenario"]], row["result"])
+        totals.update(diagnostic["blocking_counts"])
+        by_scenario.setdefault(row["scenario"], Counter()).update(diagnostic["blocking_counts"])
+        runs.append({"scenario": row["scenario"], "configuration": row["configuration"],
+                     "variant": row["variant"], "omitted_jobs": len(diagnostic["jobs"]),
+                     "individually_insertable_jobs": sum(job["can_insert_without_changes"] for job in diagnostic["jobs"]),
+                     "tested_candidates": len(diagnostic["candidates"]),
+                     "rejected_candidates": sum(not candidate["feasible_insertion"] for candidate in diagnostic["candidates"]),
+                     "blocking_counts": diagnostic["blocking_counts"]})
+        jobs.extend(job | {"scenario": row["scenario"], "configuration": row["configuration"]}
+                    for job in diagnostic["jobs"])
+    return {"blocking_counts": dict(totals),
+            "by_scenario": {name: dict(counts) for name, counts in by_scenario.items()},
+            "runs": runs, "jobs": jobs}
+
+
+def subset_omissions(diagnostics: dict, configurations=None, scenarios=None) -> dict:
+    """Recompute totals for an explicit subset of already diagnosed runs.
+
+    Args:
+        diagnostics: Aggregate omission diagnostics with per-run reason counts.
+        configurations: Allowed full configuration IDs, or None for all.
+        scenarios: Allowed scenario names, or None for all.
+
+    Returns:
+        dict: Reconciled totals and job/run coverage for the selected observations.
+            Distinct objective orders stay separate, including zero-omission runs.
+    """
+    runs = [run for run in diagnostics["runs"]
+            if (configurations is None or run["configuration"] in configurations)
+            and (scenarios is None or run["scenario"] in scenarios)]
+    identities = {(run["scenario"], run["configuration"]) for run in runs}
+    total, by_scenario = Counter(), {}
+    for run in runs:
+        total.update(run["blocking_counts"])
+        by_scenario.setdefault(run["scenario"], Counter()).update(run["blocking_counts"])
+    return {"blocking_counts": dict(total),
+            "by_scenario": {name: dict(counts) for name, counts in by_scenario.items()},
+            "runs": runs,
+            "jobs": [job for job in diagnostics["jobs"]
+                     if (job["scenario"], job["configuration"]) in identities]}

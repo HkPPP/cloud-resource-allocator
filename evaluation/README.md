@@ -34,6 +34,10 @@ Outputs go into a new `results/evaluation_<UTC timestamp>/` directory:
 - `search_performance.png`: recursive backtracking calls and average calls per
   second, excluding Greedy.
 - `resource_utilization.png`: full-day CPU, RAM, GPU and storage utilization.
+- The three main chart PNGs use 6000 × 3375 resolution (16:9); matching SVG and
+  PDF exports preserve vector sharpness. Insert the exported PNG directly into
+  Slides rather than copying the notebook preview. Compact legends show the
+  algorithm and Jobs/Wait/Servers priority order in one horizontal row.
 - `runs.csv`: flat observations for further analysis.
 - `report.json`: full results, assignments, validation, effective configurations,
   input hashes, implementation fingerprint and environment information.
@@ -86,3 +90,18 @@ possible after rescheduling other jobs.
 Additional exports include `_pressure.png`, `_pressure.csv`, `_blocking.png`,
 `_omission_diagnostics.csv` and `_candidate_checks.csv`. Candidate rejection counts
 can overlap and describe the current schedule, not a proof of global infeasibility.
+
+The total rejection chart compares the same four configurations on all profiles:
+Greedy plus each selected CSP variant–objective pair (16 runs). Set
+`AGGREGATE_INCLUDE_GREEDY` to `False` for selected CSP pairs only. The two MRV
+objective orders remain separate. A coverage table and per-run/per-job CSV/JSON
+exports accompany `omission_rejections_total.png`, `.pdf` and `.svg`.
+
+Breakdown exports are `omission_rejections_selected_total` and
+`omission_rejections_selected_by_scenario` (PNG/PDF/SVG). The original linked
+`by_algorithm` filenames also display this corrected comparison.
+`omission_rejections_overloaded_selection` separately shows Greedy and all nine
+CSP selection candidates. All 22 recorded diagnostics remain in
+`omission_rejections_all_recorded.json`; discarded selection candidates are not
+pooled into the 16-run selected comparison.
+Pinning rejects a candidate when its server differs from the job's required server.

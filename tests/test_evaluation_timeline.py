@@ -104,3 +104,41 @@ def test_omission_scan_checks_all_slots_resources_and_relationships(repo_root):
         {"config": asdict(config), "servers": [asdict(server) for server in servers], "jobs": [jobs[0]]},
         asdict(replace(result, unscheduled_jobs=())))
     assert empty == {"jobs": [], "candidates": [], "blocking_counts": {}}
+
+
+def test_aggregate_uses_recorded_runs_and_preserves_coverage(repo_root, monkeypatch):
+    """Sum recorded diagnostics without inventing runs or losing zero-omission runs.
+
+    Args:
+        repo_root: Repository containing the aggregate helper.
+        monkeypatch: Fixture substituting controlled per-run diagnostic observations.
+
+    Returns:
+        None: Totals reconcile to per-run counts, optional Greedy exclusion works,
+            failures are excluded and duplicated runs cannot silently inflate counts.
+    """
+    spec = importlib.util.spec_from_file_location("evaluation_timeline", repo_root / "evaluation/timeline.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "diagnose_omissions", lambda bundle, result: {
+        "blocking_counts": result, "jobs": [], "candidates": []})
+    base = {"status": "ok", "scenario": "a", "variant": "BT", "configuration": "BT"}
+    rows = [base | {"result": {"cpu": 3}},
+            base | {"variant": "Greedy", "configuration": "Greedy", "result": {"cpu": 2}},
+            base | {"scenario": "b", "result": {"cpu": 1, "ram_gb": 4}},
+            base | {"scenario": "b", "configuration": "BT+FC", "result": {}},
+            base | {"status": "error", "configuration": "failed", "result": {"cpu": 100}}]
+    bundles = {"a": {}, "b": {}}
+    report = module.aggregate_omissions(bundles, rows)
+    assert report["blocking_counts"] == {"cpu": 6, "ram_gb": 4}
+    assert report["by_scenario"]["a"] == {"cpu": 5}
+    assert len(report["runs"]) == 4
+    selected = module.subset_omissions(report, configurations=["BT"])
+    assert len(selected["runs"]) == 2
+    assert selected["blocking_counts"] == {"cpu": 4, "ram_gb": 4}
+    selection = module.subset_omissions(report, scenarios=["a"])
+    assert len(selection["runs"]) == 2
+    assert selection["blocking_counts"] == {"cpu": 5}
+    assert module.aggregate_omissions(bundles, rows, False)["blocking_counts"] == {"cpu": 4, "ram_gb": 4}
+    with pytest.raises(ValueError, match="Duplicate"):
+        module.aggregate_omissions(bundles, rows + [rows[0]])
