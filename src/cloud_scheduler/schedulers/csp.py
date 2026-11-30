@@ -2,10 +2,10 @@
 from time import perf_counter
 from typing import Mapping, Sequence
 from .base import BaseScheduler
-from ..models import Assignment, DomainValue, Job, ScheduleResult, UnscheduledJob
+from ..models import Assignment, DomainValue, Job, Placement, ScheduleResult, UNASSIGNED, UnscheduledJob
+from ..objectives import Direction, _OBJECTIVES, compare_schedules
 from ..preprocessing import PreparedInstance
 from ..state import ScheduleState
-from ..models import Placement, UNASSIGNED
 
 Domains = dict[str, tuple[DomainValue, ...]]
 
@@ -29,17 +29,73 @@ class CSPScheduler(BaseScheduler):
         self._server_order: dict[str, int] = {}
         self._server_order_prepared: PreparedInstance | None = None
         self._best_assignments: dict[str, Assignment] = {}
+        self._best_score: tuple[float, ...] | None = None
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
 
     def _prepare_servers(self, prepared: PreparedInstance) -> None:
+        """Cache deterministic server order for the prepared input.
+
+        Args:
+            prepared: Immutable input whose server inventory defines tie order.
+
+        Returns:
+            None. Updates the cached server order and its prepared input.
+        """
         self._server_order = {
             server.server_id: index for index, server in enumerate(prepared.servers)
         }
         self._server_order_prepared = prepared
 
+    def _remaining_bounds(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState) -> tuple[int, int]:
+        """Calculate optimistic scheduling and minimum waiting-time bounds.
+
+        Args:
+            remaining: Undecided valid jobs.
+            domains: Current job-to-domain mapping.
+            state: Current schedule state.
+
+        Returns:
+            tuple[int, int]: Number of potentially schedulable jobs
+                and their combined minimum waiting time.
+        """
+        schedulable_jobs = 0
+        required_wait = 0
+
+        for job in remaining:
+            earliest_start = None
+
+            for value in domains[job.job_id]:
+                if not isinstance(value, Placement):
+                    continue
+
+                if (earliest_start is not None and value.start_minute >= earliest_start):
+                    continue
+
+                if not state.can_place(job, value):
+                    continue
+
+                earliest_start = value.start_minute
+
+                if earliest_start == job.release_minute:
+                    break
+
+            if earliest_start is not None:
+                schedulable_jobs += 1
+                required_wait += earliest_start - job.release_minute
+
+        return schedulable_jobs, required_wait
+
     def is_deadline(self) -> bool:
+        """Check whether the current search has reached its deadline.
+
+        Args:
+            None.
+
+        Returns:
+            bool: True when a configured deadline has expired; otherwise False.
+        """
         return (self._deadline is not None and perf_counter() >= self._deadline)
 
     def solve(self, prepared: PreparedInstance) -> ScheduleResult:
@@ -61,6 +117,8 @@ class CSPScheduler(BaseScheduler):
         if self._server_order_prepared is not prepared:
             self._prepare_servers(prepared)
         self._best_assignments = {}
+        self._best_score = None
+        self.update_best_solution({}, prepared)
         self._search_nodes = 0
         self._timed_out = False
         timeout = prepared.config.search_timeout_seconds
@@ -131,17 +189,12 @@ class CSPScheduler(BaseScheduler):
             self.update_best_solution(state.get_assignments(), prepared)
             return
 
-        job = self.select_next_job(
-            remaining,
-            domains,
-            state,
-            prepared.config.use_mrv,
-        )
+        if self.should_prune(remaining, domains, state, prepared):
+            return
 
-        next_remaining = tuple(
-            other for other in remaining
-            if other.job_id != job.job_id
-        )
+        job = self.select_next_job(remaining, domains, state, prepared.config.use_mrv)
+
+        next_remaining = tuple(other for other in remaining if other.job_id != job.job_id)
 
         for value in self.order_domain_values(job, domains, prepared):
             if self.is_deadline():
@@ -164,19 +217,9 @@ class CSPScheduler(BaseScheduler):
                 del branch_domains[job.job_id]
 
                 if prepared.config.use_forward_checking:
-                    branch_domains = self.propagate_constraints(
-                        next_remaining,
-                        branch_domains,
-                        state,
-                        prepared,
-                    )
+                    branch_domains = self.propagate_constraints(next_remaining, branch_domains, state, prepared)
 
-                self.backtrack(
-                    next_remaining,
-                    branch_domains,
-                    state,
-                    prepared,
-                )
+                self.backtrack(next_remaining, branch_domains, state, prepared)
 
             finally:
                 if placed:
@@ -202,9 +245,14 @@ class CSPScheduler(BaseScheduler):
 
         Raises:
             ValueError: There are no remaining undecided jobs.
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.select_next_job is not implemented.')
+        if not remaining:
+            raise ValueError("There are no remaining undecided jobs.")
+        if not use_mrv:
+            return remaining[0]
+
+        return min(remaining, 
+                   key=lambda job: sum(1 for value in domains[job.job_id] if isinstance(value, Placement) and state.can_place(job, value)))
 
     def order_domain_values(self, job: Job, domains: Domains, prepared: PreparedInstance) -> tuple[DomainValue, ...]:
         """Return candidates by ascending start then input server order, UNASSIGNED last.
@@ -228,23 +276,12 @@ class CSPScheduler(BaseScheduler):
 
         values = domains[job.job_id]
 
-        placements = [
-            value for value in values
-            if isinstance(value, Placement)
-        ]
+        placements = [value for value in values if isinstance(value, Placement)]
 
-        ordered_placements = sorted(
-            placements,
-            key=lambda placement: (
-                placement.start_minute,
-                self._server_order[placement.server_id],
-            ),
-        )
+        ordered_placements = sorted(placements,
+            key=lambda placement: (placement.start_minute, self._server_order[placement.server_id]))
 
-        omission_values = [
-            value for value in values
-            if value is UNASSIGNED
-        ]
+        omission_values = [value for value in values if value is UNASSIGNED]
 
         return tuple(ordered_placements + omission_values)
 
@@ -263,11 +300,13 @@ class CSPScheduler(BaseScheduler):
         Returns:
             Domains: New domain mapping with conflicts against current assignments
                 removed and UNASSIGNED retained; the supplied mapping remains unchanged.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.forward_check is not implemented.')
+        filtered = domains.copy()
+        for job in remaining:
+            filtered[job.job_id] = tuple(
+                value for value in domains[job.job_id] 
+                if value is UNASSIGNED or (isinstance(value, Placement) and state.can_place(job, value)))
+        return filtered
 
     def propagate_constraints(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> Domains:
         """Dispatch enabled propagation without losing valid completions.
@@ -284,17 +323,16 @@ class CSPScheduler(BaseScheduler):
                 identities.
 
         Returns:
-            Domains: Domains after the configured sound propagation; unsupported
-                optional representations remain unavailable.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
+            Domains: Filtered domains when forward checking is enabled. Otherwise,
+                returns the original domain mapping.
         """
-        raise NotImplementedError('CSPScheduler.propagate_constraints is not implemented.')
+        if prepared.config.use_forward_checking:
+            return self.forward_check(remaining, domains, state)
+        return domains
 
     def update_best_solution(self, assignments: Mapping[str, Assignment], prepared: PreparedInstance) -> None:
         """Compare only complete feasible decisions lexicographically and snapshot winners.
-        Never retain an alias to mutable state; equal scores need not replace incumbent.
+        Keep the existing incumbent on equal scores.
 
         Args:
             assignments: Complete feasible assignments, keyed by job ID when a mapping
@@ -306,11 +344,15 @@ class CSPScheduler(BaseScheduler):
         Returns:
             None: Replaces the private incumbent with a detached snapshot only when this
                 complete feasible schedule improves its lexicographic score.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.update_best_solution is not implemented.')
+        snapshot = dict(assignments)
+        candidate = tuple(snapshot.values())
+        jobs = {job.job_id: job for job in prepared.jobs}
+        objectives = prepared.config.objectives
+        if self._best_score is not None and compare_schedules(candidate, tuple(self._best_assignments.values()), jobs, objectives) <= 0:
+            return
+        score = tuple(_OBJECTIVES[name].evaluate(candidate, jobs) for name in objectives)
+        self._best_assignments, self._best_score = snapshot, score
 
     def should_prune(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> bool:
         """Use admissible bounds against incumbent, respecting each objective direction.
@@ -329,11 +371,33 @@ class CSPScheduler(BaseScheduler):
         Returns:
             bool: True only when an admissible objective bound proves this branch cannot
                 improve the incumbent; otherwise False.
-
-        Raises:
-            NotImplementedError: This feature is not yet implemented.
         """
-        raise NotImplementedError('CSPScheduler.should_prune is not implemented.')
+        if self._best_score is None:
+            return False
+
+        assignments = tuple(state.get_assignments().values())
+        jobs = {job.job_id: job for job in prepared.jobs}
+        required_wait = 0
+        for name, incumbent_value in zip(prepared.config.objectives, self._best_score):
+            objective = _OBJECTIVES[name]
+            bound = objective.evaluate(assignments, jobs)
+
+            if name == "max_jobs":
+                schedulable_jobs, required_wait = self._remaining_bounds(remaining, domains, state)
+                bound += schedulable_jobs
+
+            elif name == "min_wait":
+                bound += required_wait
+
+            elif name != "min_active_servers":
+                return False
+
+            if bound != incumbent_value:
+                if objective.direction == Direction.MAXIMIZE:
+                    return bound < incumbent_value
+                return bound > incumbent_value
+
+        return True
 
     def restore_state(self, snapshot: ScheduleState, domain_snapshot: Domains) -> tuple[ScheduleState, Domains]:
         """Return restored independent state/domains, exactly matching the branch snapshot.
