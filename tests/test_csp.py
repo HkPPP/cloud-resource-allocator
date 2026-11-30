@@ -1,5 +1,4 @@
 import pytest
-pending = pytest.mark.xfail(reason="Feature not implemented", raises=NotImplementedError, strict=True)
 
 import json
 from dataclasses import replace
@@ -10,7 +9,7 @@ from cloud_scheduler.schedulers.csp import CSPScheduler
 from cloud_scheduler.evaluation.validator import ScheduleValidator
 from cloud_scheduler.state import ScheduleState
 
-@pending
+# @pending
 @pytest.mark.parametrize('name',['simple','greedy_failure','gpu_scarcity','high_demand','time_constraints'])
 @pytest.mark.parametrize('mrv,fc',[(False,False),(False,True),(True,True)])
 def test_small_optimal_scenarios(name,mrv,fc,repo_root):
@@ -39,7 +38,6 @@ def test_small_optimal_scenarios(name,mrv,fc,repo_root):
         assert next(a for a in r.assignments if a.job_id=='flex').server_id!='gpu'
         assert sum(a.start_minute-next(j['release_minute'] for j in d['jobs'] if j['job_id']==a.job_id) for a in r.assignments)==0
 
-@pending
 def test_only_unassigned_is_feasible(jobs,servers,config):
     """Verify only unassigned is feasible.
 
@@ -58,7 +56,6 @@ def test_only_unassigned_is_feasible(jobs,servers,config):
     assert not r.assignments and len(r.unscheduled_jobs)==1
     assert not r.invalid_jobs and r.optimality_proven
 
-@pending
 def test_mrv_counts_real_placements(prepared,jobs):
     """Verify mrv counts real placements.
 
@@ -74,7 +71,6 @@ def test_mrv_counts_real_placements(prepared,jobs):
     domains={'a':(Placement('gpu',0),Placement('cpu',0),UNASSIGNED),'b':(UNASSIGNED,)}
     assert CSPScheduler().select_next_job(jobs,domains,ScheduleState(prepared),True).job_id=='b'
 
-@pending
 def test_forward_check_retains_omission(prepared,jobs):
     """Verify forward check retains omission.
 
@@ -132,7 +128,6 @@ def test_timeout_returns_valid_incumbent(servers,config):
     assert ScheduleValidator().validate_schedule(r,js,servers,cfg).valid
     assert len(r.assignments)+len(r.unscheduled_jobs)==50
 
-@pending
 @pytest.mark.parametrize("objectives,count",[(('max_jobs','min_wait'),2),(('min_wait','max_jobs'),1)])
 def test_solver_respects_objective_priority(objectives,count,config):
     """Verify solver respects objective priority.
@@ -155,7 +150,6 @@ def test_solver_respects_objective_priority(objectives,count,config):
     assert sum(a.start_minute for a in result.assignments)==expected_wait
     assert result.optimality_proven
 
-@pending
 @pytest.mark.parametrize('use_mrv',[False,True])
 def test_variable_selection_stable_ties(use_mrv,prepared,jobs):
     """Verify variable selection stable ties.
@@ -175,7 +169,6 @@ def test_variable_selection_stable_ties(use_mrv,prepared,jobs):
     domains={'a':(Placement('gpu',0),UNASSIGNED),'b':(Placement('cpu',0),UNASSIGNED)}
     assert CSPScheduler().select_next_job(jobs,domains,state,use_mrv) == jobs[0]
 
-@pending
 def test_variable_selection_rejects_empty_remaining(prepared):
     """Verify variable selection rejects empty remaining.
 
@@ -206,7 +199,6 @@ def test_value_order_preserves_omission_and_server_order(prepared,jobs):
     assert ordered == (Placement('gpu',0),Placement('cpu',0),Placement('cpu',15),UNASSIGNED)
     assert domains['a'][0] is UNASSIGNED
 
-@pending
 def test_forward_check_singleton_omission_is_valid(prepared,jobs):
     """Verify forward check singleton omission is valid.
 
@@ -259,3 +251,14 @@ def test_value_order_handles_empty_and_omission_only_domains(values, prepared, j
         None. Domain values are preserved exactly.
     """
     assert CSPScheduler().order_domain_values(jobs[0],{'a':values},prepared)==values
+
+
+def test_reused_scheduler_resets_incumbent(jobs, servers, config):
+    solver = CSPScheduler()
+
+    first = solver.schedule(jobs, servers, config)
+    second = solver.schedule(jobs[:1], servers, config)
+
+    assert len(first.assignments) == 2
+    assert [assignment.job_id for assignment in second.assignments] == [jobs[0].job_id]
+    assert second.optimality_proven
