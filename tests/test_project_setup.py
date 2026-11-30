@@ -152,6 +152,29 @@ def test_cli_outputs_all_submission_statuses(tmp_path, repo_root, capsys):
     assert result['unscheduled_jobs'][0]['reason'] is None
 
 
+def test_cli_csp_flags_override_config(input_files, capsys):
+    config_path = input_files['config']
+    config = json.loads(config_path.read_text(encoding='utf-8'))
+    config.update(use_pruning=False, collect_phase_timing=True)
+    config_path.write_text(json.dumps(config), encoding='utf-8')
+
+    jobs_path = input_files['jobs']
+    jobs = json.loads(jobs_path.read_text(encoding='utf-8'))
+    jobs_path.write_text(json.dumps(jobs[:2]), encoding='utf-8')
+    paths = [argument for name, path in input_files.items() for argument in (f'--{name}', str(path))]
+
+    assert main([*paths, '--algorithm', 'csp', '--metrics']) == 0
+    configured = json.loads(capsys.readouterr().out)
+    assert configured['statistics']['use_pruning'] is False
+    assert configured['statistics']['bounds_ms'] == 0
+
+    assert main([*paths, '--algorithm', 'csp', '--pruning', '--no-phase-timing', '--metrics']) == 0
+    overridden = json.loads(capsys.readouterr().out)
+    assert overridden['statistics']['use_pruning'] is True
+    assert 'bounds_ms' not in overridden['statistics']
+    assert overridden['metrics']['bounds_ms'] is None
+
+
 def test_cli_optional_metrics_report(input_files, capsys):
     """Include metrics on request while preserving the default ScheduleResult fields.
 

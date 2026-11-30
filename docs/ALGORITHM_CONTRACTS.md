@@ -1,8 +1,7 @@
 # Algorithm contracts
 
-This document defines solver behavior and invariants. CSP search, propagation
-and branch-and-bound implementations are not yet available. Objective evaluation
-and lexicographic comparison are implemented in the shared objective framework.
+This document defines solver behavior and invariants. The shared objective framework
+implements objective evaluation and lexicographic comparison.
 
 ## Shared pipeline
 
@@ -33,8 +32,7 @@ before raising `TimeoutError`, or set `_timed_out=True` and return after unwindi
 It increments `_search_nodes` on each recursive entry, including the root. The
 best complete feasible assignments are copied into `_best_assignments` by
 `update_best_solution()`. Only normal, uninterrupted completion of exhaustive or
-soundly pruned search permits `optimality_proven=True`. A missing search
-implementation still propagates `NotImplementedError`.
+soundly pruned search permits `optimality_proven=True`.
 
 Basic backtracking selects the next undecided job in input order, considers real
 placements and `UNASSIGNED`, and restores state after each explored branch.
@@ -42,6 +40,14 @@ Complete decisions form feasible schedules; the best lexicographic result is
 retained as an independent snapshot. Branch-and-bound excludes only branches
 whose optimistic objective vector cannot improve the incumbent. A singleton
 `UNASSIGNED` domain remains feasible.
+
+Before forward checking, an optimistic bound assumes every undecided job can
+start at release with no additional servers. A surviving branch can use its
+filtered domains for a tighter bound. Set `use_pruning` to false to disable
+both checks. With `collect_phase_timing` enabled, CSP results and benchmark
+runs report `bounds_ms` and `propagation_ms` separately, including time spent
+in a phase interrupted by the deadline. A disabled phase reports zero when
+timing is enabled.
 
 The initial all-omitted incumbent ensures that even an immediate timeout can
 return a feasible result. Interrupted searches report that optimality was not

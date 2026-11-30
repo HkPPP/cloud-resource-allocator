@@ -11,7 +11,8 @@ class SchedulerConfig:
     horizon/slot are positive integers (not bool); slot evenly divides horizon.
     Objectives are a nonempty tuple of unique supported names, highest priority
     first. None timeout means unlimited; otherwise use positive finite seconds.
-    Both technique flags are bool. MRV and forward checking default off.
+    Technique flags are bool. Pruning defaults on. MRV, forward checking and
+    phase timing default off.
     """
     horizon_minutes: int = 1440
     slot_minutes: int = 15
@@ -19,6 +20,8 @@ class SchedulerConfig:
     search_timeout_seconds: float | None = None
     use_mrv: bool = False
     use_forward_checking: bool = False
+    use_pruning: bool = True
+    collect_phase_timing: bool = False
 
     def validate(self) -> None:
         """Raise ValueError for any invalid configuration; return None otherwise.
@@ -58,6 +61,6 @@ class SchedulerConfig:
                     or timeout <= 0 or (isinstance(timeout, float) and not isfinite(timeout))):
                 raise ValueError("search_timeout_seconds must be positive and finite, or None.")
 
-        for name in ("use_mrv", "use_forward_checking"):
+        for name in ("use_mrv", "use_forward_checking", "use_pruning", "collect_phase_timing"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean.")

@@ -1,7 +1,7 @@
 """Measured metrics contracts; no fabricated values or benchmarks."""
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import Sequence
+from typing import Sequence, cast
 from ..config import SchedulerConfig
 from ..models import Job, ScheduleResult, Server
 
@@ -12,6 +12,7 @@ class MetricsReport:
     Completion denominator is valid submissions. None denotes undefined completion
     (no valid jobs), waiting (no scheduled jobs), or utilization (zero capacity).
     Per-run timed_out is a boolean; timeout_rate is aggregated by benchmarks.
+    Phase timings are in milliseconds. None denotes an unreported phase.
     """
     completion_rate: float | None
     average_waiting_minutes: float | None
@@ -25,6 +26,8 @@ class MetricsReport:
     search_nodes: int
     timed_out: bool
     optimality_proven: bool
+    bounds_ms: float | None = None
+    propagation_ms: float | None = None
 
 class MetricsCalculator:
     """Calculate quality/utilization only after independent schedule validation."""
@@ -34,7 +37,7 @@ class MetricsCalculator:
 
         Utilization is sum(demand * assigned duration) / sum(capacity * horizon)
         for each resource, including idle horizon minutes. Wait averages scheduled
-        jobs only. Propagate runtime, nodes, timeout and proof fields unchanged.
+        jobs only. Preserve runtime, search nodes, proof status and reported phase timings.
         Empty/zero-denominator values follow MetricsReport's None convention.
         Do not round internally; report formatting may convert fractions to percent.
 
@@ -83,4 +86,6 @@ class MetricsCalculator:
             gpu_utilization=utilizations[2], storage_utilization=utilizations[3],
             runtime_ms=result.runtime_ms, search_nodes=result.search_nodes,
             timed_out=result.timed_out, optimality_proven=result.optimality_proven,
+            bounds_ms=cast(float | None, result.statistics.get("bounds_ms")),
+            propagation_ms=cast(float | None, result.statistics.get("propagation_ms")),
         )

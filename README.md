@@ -71,7 +71,9 @@ See [architecture](docs/ARCHITECTURE.md),
   "objectives": ["max_jobs", "min_wait"],
   "search_timeout_seconds": 30,
   "use_mrv": false,
-  "use_forward_checking": false
+  "use_forward_checking": false,
+  "use_pruning": true,
+  "collect_phase_timing": false
 }
 ```
 
@@ -80,6 +82,11 @@ Objectives are unique supported names in priority order: `max_jobs`, `min_wait`,
 `min_active_servers`. Prefer `max_jobs` first: putting a minimization objective
 first can intentionally favor scheduling no jobs. JSON arrays become immutable
 tuples during semantic loading. MRV and forward checking apply to the CSP solver once implemented.
+
+For CSP, `use_pruning` enables branch-and-bound pruning and defaults to `true`.
+`collect_phase_timing` defaults to `false`. Enable it to report `bounds_ms`
+and `propagation_ms`. For a single CLI run, use `--pruning` or `--no-pruning`
+and `--phase-timing` or `--no-phase-timing` to override the configuration.
 
 Run Greedy from the repository root with either entry point:
 

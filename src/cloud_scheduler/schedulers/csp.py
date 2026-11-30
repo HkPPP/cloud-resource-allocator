@@ -1,6 +1,6 @@
 """CSP search, propagation and optimization interfaces."""
 from time import perf_counter
-from typing import Mapping, Sequence
+from typing import Iterator, Mapping, Sequence
 from .base import BaseScheduler
 from ..models import Assignment, DomainValue, Job, Placement, ScheduleResult, UNASSIGNED, UnscheduledJob
 from ..objectives import Direction, _OBJECTIVES, compare_schedules
@@ -8,6 +8,7 @@ from ..preprocessing import PreparedInstance
 from ..state import ScheduleState
 
 Domains = dict[str, tuple[DomainValue, ...]]
+_DEADLINE_CHECK_INTERVAL = 64
 
 class CSPScheduler(BaseScheduler):
     """One configurable solver supporting BT, FC and MRV+FC.
@@ -33,6 +34,8 @@ class CSPScheduler(BaseScheduler):
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
+        self._bounds_seconds = 0.0
+        self._propagation_seconds = 0.0
 
     def _prepare_servers(self, prepared: PreparedInstance) -> None:
         """Cache deterministic server order for the prepared input.
@@ -48,13 +51,37 @@ class CSPScheduler(BaseScheduler):
         }
         self._server_order_prepared = prepared
 
-    def _remaining_bounds(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState) -> tuple[int, int]:
+    def _scan_domain(self, values: tuple[DomainValue, ...]) -> Iterator[DomainValue]:
+        """Poll the search deadline while traversing a domain.
+
+        Args:
+            values: Candidate values in their current order.
+
+        Returns:
+            Iterator[DomainValue]: Candidate values in the same order.
+
+        Raises:
+            TimeoutError: The search deadline was reached during iteration.
+        """
+        if self._deadline is None:
+            yield from values
+            return
+        for index, value in enumerate(values):
+            if index % _DEADLINE_CHECK_INTERVAL == 0 and self.is_deadline():
+                raise TimeoutError("Search deadline reached")
+            yield value
+
+    def _remaining_bounds(
+        self, remaining: Sequence[Job], domains: Domains, state: ScheduleState,
+        *, domains_filtered: bool = False,
+    ) -> tuple[int, int]:
         """Calculate optimistic scheduling and minimum waiting-time bounds.
 
         Args:
             remaining: Undecided valid jobs.
             domains: Current job-to-domain mapping.
             state: Current schedule state.
+            domains_filtered: Whether the placements are already feasible in this state.
 
         Returns:
             tuple[int, int]: Number of potentially schedulable jobs
@@ -66,14 +93,14 @@ class CSPScheduler(BaseScheduler):
         for job in remaining:
             earliest_start = None
 
-            for value in domains[job.job_id]:
+            for value in self._scan_domain(domains[job.job_id]):
                 if not isinstance(value, Placement):
                     continue
 
                 if (earliest_start is not None and value.start_minute >= earliest_start):
                     continue
 
-                if not state.can_place(job, value):
+                if not domains_filtered and not state.can_place(job, value):
                     continue
 
                 earliest_start = value.start_minute
@@ -121,6 +148,8 @@ class CSPScheduler(BaseScheduler):
         self.update_best_solution({}, prepared)
         self._search_nodes = 0
         self._timed_out = False
+        self._bounds_seconds = 0.0
+        self._propagation_seconds = 0.0
         timeout = prepared.config.search_timeout_seconds
         self._deadline = None if timeout is None else started + timeout
 
@@ -135,6 +164,19 @@ class CSPScheduler(BaseScheduler):
                 except TimeoutError:
                     self._timed_out = True
 
+        statistics: dict[str, str | bool | float] = {
+            "timing_scope": "solve",
+            "use_mrv": prepared.config.use_mrv,
+            "use_forward_checking": prepared.config.use_forward_checking,
+            "use_pruning": prepared.config.use_pruning,
+            "collect_phase_timing": prepared.config.collect_phase_timing,
+        }
+        if prepared.config.collect_phase_timing:
+            statistics.update(
+                bounds_ms=self._bounds_seconds * 1000,
+                propagation_ms=self._propagation_seconds * 1000,
+            )
+
         return ScheduleResult(
             algorithm="csp",
             assignments=tuple(self._best_assignments.values()),
@@ -148,11 +190,7 @@ class CSPScheduler(BaseScheduler):
             search_nodes=self._search_nodes,
             timed_out=self._timed_out,
             optimality_proven=not self._timed_out,
-            statistics={
-                "timing_scope": "solve",
-                "use_mrv": prepared.config.use_mrv,
-                "use_forward_checking": prepared.config.use_forward_checking,
-            },
+            statistics=statistics,
         )
 
     def backtrack(
@@ -194,7 +232,10 @@ class CSPScheduler(BaseScheduler):
             self.update_best_solution(state.get_assignments(), prepared)
             return
 
-        if self.should_prune(remaining, domains, state, prepared):
+        use_pruning = prepared.config.use_pruning
+        if use_pruning and self.should_prune(
+            remaining, domains, state, prepared, domains_filtered=domains_filtered,
+        ):
             return
 
         job = self.select_next_job(
@@ -221,11 +262,15 @@ class CSPScheduler(BaseScheduler):
                 raise ValueError(f"Unexpected domain value: {value!r}")
 
             try:
+                if use_pruning and use_forward_checking and next_remaining and self.should_prune(
+                    next_remaining, domains, state, prepared, cheap=True,
+                ):
+                    continue
                 # The selected job is now decided for this branch.
                 branch_domains = domains.copy()
                 del branch_domains[job.job_id]
 
-                if use_forward_checking:
+                if use_forward_checking and next_remaining:
                     branch_domains = self.propagate_constraints(next_remaining, branch_domains, state, prepared)
 
                 self.backtrack(
@@ -268,16 +313,11 @@ class CSPScheduler(BaseScheduler):
         if not use_mrv:
             return remaining[0]
 
-        if domains_filtered:
-            return min(
-                remaining,
-                key=lambda job: sum(1 for value in domains[job.job_id] if isinstance(value, Placement)),
-            )
         return min(
             remaining,
             key=lambda job: sum(
-                1 for value in domains[job.job_id]
-                if isinstance(value, Placement) and state.can_place(job, value)
+                1 for value in self._scan_domain(domains[job.job_id])
+                if isinstance(value, Placement) and (domains_filtered or state.can_place(job, value))
             ),
         )
 
@@ -331,7 +371,7 @@ class CSPScheduler(BaseScheduler):
         filtered = domains.copy()
         for job in remaining:
             filtered[job.job_id] = tuple(
-                value for value in domains[job.job_id] 
+                value for value in self._scan_domain(domains[job.job_id])
                 if value is UNASSIGNED or (isinstance(value, Placement) and state.can_place(job, value)))
         return filtered
 
@@ -354,7 +394,15 @@ class CSPScheduler(BaseScheduler):
                 returns the original domain mapping.
         """
         if prepared.config.use_forward_checking:
-            return self.forward_check(remaining, domains, state)
+            started = perf_counter() if prepared.config.collect_phase_timing else None
+            try:
+                filtered = self.forward_check(remaining, domains, state)
+            finally:
+                if started is not None:
+                    self._propagation_seconds += perf_counter() - started
+            if self.is_deadline():
+                raise TimeoutError("Search deadline reached")
+            return filtered
         return domains
 
     def update_best_solution(self, assignments: Mapping[str, Assignment], prepared: PreparedInstance) -> None:
@@ -381,44 +429,77 @@ class CSPScheduler(BaseScheduler):
         score = tuple(_OBJECTIVES[name].evaluate(candidate, jobs) for name in objectives)
         self._best_assignments, self._best_score = snapshot, score
 
-    def should_prune(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> bool:
-        """Use admissible bounds against incumbent, respecting each objective direction.
-        Never prune a branch capable of a strictly better lexicographic completion.
+    def should_prune(
+        self, remaining: Sequence[Job], domains: Domains, state: ScheduleState,
+        prepared: PreparedInstance, *, cheap: bool = False, domains_filtered: bool = False,
+    ) -> bool:
+        """Time an admissible bound and compare it against the incumbent.
 
         Args:
-            remaining: Undecided valid jobs in their original relative input order.
-            domains: Current job-ID-to-domain mapping. Real values are Placements;
-                UNASSIGNED represents omission and must be retained.
-            state: Current solver-owned assignments and per-server, per-slot resource
-                usage. Read-only unless mutation is explicitly described above.
-            prepared: Immutable normalized input containing valid jobs, servers,
-                configuration, initial domains, indexed errors and original submission
-                identities.
+            remaining: Undecided valid jobs.
+            domains: Candidate placements by job ID.
+            state: Current partial schedule.
+            prepared: Problem definition and objective priorities.
+            cheap: Whether to assume all remaining jobs can start at release.
+            domains_filtered: Whether the placements are already feasible in this state.
 
         Returns:
-            bool: True only when an admissible objective bound proves this branch cannot
-                improve the incumbent; otherwise False.
+            bool: Whether the branch can be discarded without losing a better schedule.
+        """
+        started = perf_counter() if prepared.config.collect_phase_timing else None
+        try:
+            prune = self._bound_cannot_improve(
+                remaining, domains, state, prepared, cheap=cheap, domains_filtered=domains_filtered,
+            )
+        finally:
+            if started is not None:
+                self._bounds_seconds += perf_counter() - started
+        if self.is_deadline():
+            raise TimeoutError("Search deadline reached")
+        return prune
+
+    def _bound_cannot_improve(
+        self, remaining: Sequence[Job], domains: Domains, state: ScheduleState,
+        prepared: PreparedInstance, *, cheap: bool, domains_filtered: bool,
+    ) -> bool:
+        """Compare an optimistic completion lexicographically against the incumbent.
+
+        Args:
+            remaining: Undecided valid jobs.
+            domains: Candidate placements by job ID.
+            state: Current partial schedule.
+            prepared: Problem definition and objective priorities.
+            cheap: Whether to skip domain scans for remaining-job bounds.
+            domains_filtered: Whether the placements are already feasible in this state.
+
+        Returns:
+            bool: Whether the optimistic completion can be discarded.
         """
         if self._best_score is None:
             return False
 
         assignments = tuple(state.get_assignments().values())
-        jobs = {job.job_id: job for job in prepared.jobs}
         required_wait = 0
         for name, incumbent_value in zip(prepared.config.objectives, self._best_score):
             objective = _OBJECTIVES[name]
-            bound = objective.evaluate(assignments, jobs)
-
             if name == "max_jobs":
-                schedulable_jobs, required_wait = self._remaining_bounds(remaining, domains, state)
-                bound += schedulable_jobs
-
+                schedulable_jobs = len(remaining)
+                if len(assignments) + schedulable_jobs < incumbent_value:
+                    return True
+                if not cheap:
+                    schedulable_jobs, required_wait = self._remaining_bounds(
+                        remaining, domains, state, domains_filtered=domains_filtered,
+                    )
+                bound = len(assignments) + schedulable_jobs
             elif name == "min_wait":
-                bound += required_wait
-
-            elif name != "min_active_servers":
+                jobs = {job.job_id: job for job in prepared.jobs}
+                bound = objective.evaluate(assignments, jobs) + required_wait
+            elif name == "min_active_servers":
+                bound = objective.evaluate(assignments, {})
+            else:
                 return False
 
+            # Later objectives matter only when the preceding bounds tie the incumbent.
             if bound != incumbent_value:
                 if objective.direction == Direction.MAXIMIZE:
                     return bound < incumbent_value
