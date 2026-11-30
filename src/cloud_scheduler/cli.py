@@ -1,6 +1,6 @@
 """Command-line interface for scheduling configuration and execution."""
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from .evaluation.metrics import MetricsCalculator
 from .io import load_config, load_jobs, load_servers, serialize_result
@@ -34,11 +34,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs", default="data/jobs.json")
     parser.add_argument("--servers", default="data/servers.json")
     parser.add_argument("--algorithm", choices=("greedy", "csp"), default="greedy")
+    parser.add_argument("--pruning", dest="use_pruning", action=argparse.BooleanOptionalAction,
+                        help="Override CSP branch-and-bound pruning from the configuration")
+    parser.add_argument("--phase-timing", dest="collect_phase_timing", action=argparse.BooleanOptionalAction,
+                        help="Override CSP bounds and propagation timing from the configuration")
     parser.add_argument("--metrics", action="store_true",
                         help="Include quality and full-horizon utilization metrics in JSON output")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
+        overrides = {
+            name: value for name in ("use_pruning", "collect_phase_timing")
+            if (value := getattr(args, name)) is not None
+        }
+        config = replace(config, **overrides)
         jobs = load_jobs(args.jobs)
         servers = load_servers(args.servers)
         scheduler = GreedyScheduler() if args.algorithm == "greedy" else CSPScheduler()

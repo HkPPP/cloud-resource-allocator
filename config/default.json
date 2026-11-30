@@ -7,5 +7,7 @@
   ],
   "search_timeout_seconds": 30,
   "use_mrv": false,
-  "use_forward_checking": false
+  "use_forward_checking": false,
+  "use_pruning": true,
+  "collect_phase_timing": false
 }

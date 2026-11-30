@@ -4,7 +4,22 @@ import pytest
 from cloud_scheduler.evaluation.benchmark import BenchmarkRunner
 from cloud_scheduler.models import Job, Placement
 from cloud_scheduler.preprocessing import preprocess_inputs
+from cloud_scheduler.schedulers.csp import CSPScheduler
 from cloud_scheduler.schedulers.greedy import GreedyScheduler
+
+
+def test_benchmark_reports_csp_phase_timings(prepared):
+    untimed = BenchmarkRunner().run([CSPScheduler()], prepared).runs[0]
+    prepared = replace(prepared, config=replace(prepared.config, collect_phase_timing=True))
+    basic = BenchmarkRunner().run([CSPScheduler()], prepared).runs[0]
+    with_fc = replace(prepared, config=replace(prepared.config, use_forward_checking=True))
+    propagated = BenchmarkRunner().run([CSPScheduler()], with_fc).runs[0]
+
+    assert untimed.bounds_ms is None and untimed.propagation_ms is None
+    assert basic.bounds_ms is not None and basic.bounds_ms >= 0
+    assert basic.propagation_ms == 0
+    assert propagated.bounds_ms is not None and propagated.bounds_ms >= 0
+    assert propagated.propagation_ms is not None and propagated.propagation_ms >= 0
 
 
 def test_benchmark_measures_each_solve_and_aggregates_timeouts(monkeypatch, prepared):

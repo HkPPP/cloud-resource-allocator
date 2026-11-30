@@ -3,10 +3,11 @@ from dataclasses import replace
 from unittest.mock import patch
 import pytest
 import cloud_scheduler.schedulers.csp as csp_module
-from cloud_scheduler.models import Job, Server
+from cloud_scheduler.models import Job, Placement, Server, UNASSIGNED
 from cloud_scheduler.preprocessing import preprocess_inputs
 from cloud_scheduler.schedulers.csp import CSPScheduler
 from cloud_scheduler.evaluation.validator import ScheduleValidator
+from cloud_scheduler.state import ScheduleState
 
 
 @pytest.mark.parametrize('use_forward_checking', [False, True])
@@ -36,6 +37,112 @@ def test_mrv_reuses_filtered_domains_during_search(jobs, servers, config, use_fo
         assert all(count == 0 for count in child_checks)
     else:
         assert all(count > 0 for count in child_checks)
+
+
+def test_cheap_bound_prunes_before_propagation(prepared):
+    config = replace(prepared.config, objectives=('max_jobs',), use_forward_checking=True)
+    prepared = replace(prepared, config=config)
+    solver = CSPScheduler()
+
+    with patch.object(solver, 'propagate_constraints', wraps=solver.propagate_constraints) as propagate:
+        result = solver.solve(prepared)
+
+    assert result.optimality_proven
+    assert len(result.assignments) == len(prepared.jobs)
+    assert propagate.call_count == 1
+    assert not propagate.call_args.args[2].get_assignments()
+
+
+@pytest.mark.parametrize('phase', ['bounds', 'mrv', 'propagation'])
+def test_deadline_polls_inside_long_domain_scan(monkeypatch, prepared, phase):
+    solver = CSPScheduler()
+    solver._deadline = 1
+    state = ScheduleState(prepared)
+    job = prepared.jobs[0]
+    candidates = 512
+    domains = {job.job_id: (Placement('gpu', 0),) * candidates + (UNASSIGNED,)}
+    clock = 0.0
+    checks = 0
+
+    def reject_placement(job, placement):
+        nonlocal clock, checks
+        checks += 1
+        clock = 2.0
+        return False
+
+    monkeypatch.setattr(csp_module, 'perf_counter', lambda: clock)
+    monkeypatch.setattr(state, 'can_place', reject_placement)
+
+    with pytest.raises(TimeoutError):
+        if phase == 'bounds':
+            solver._remaining_bounds((job,), domains, state)
+        elif phase == 'mrv':
+            solver.select_next_job((job,), domains, state, use_mrv=True)
+        else:
+            solver.forward_check((job,), domains, state)
+
+    assert 0 < checks < candidates
+
+
+def test_disabling_pruning_keeps_forward_checking_and_optimality(prepared):
+    config = replace(
+        prepared.config, use_forward_checking=True, use_pruning=False,
+        collect_phase_timing=True,
+    )
+    solver = CSPScheduler()
+    with (
+        patch.object(solver, 'should_prune') as prune,
+        patch.object(solver, 'forward_check', wraps=solver.forward_check) as forward_check,
+    ):
+        result = solver.solve(replace(prepared, config=config))
+
+    prune.assert_not_called()
+    assert forward_check.called
+    assert result.optimality_proven
+    assert len(result.assignments) == len(prepared.jobs)
+    assert result.statistics['bounds_ms'] == 0
+
+
+def test_disabling_phase_timing_skips_phase_clock_reads(prepared):
+    prepared = replace(prepared, config=replace(prepared.config, use_forward_checking=True))
+    with patch.object(csp_module, 'perf_counter', side_effect=[1.0, 2.0]) as clock:
+        result = CSPScheduler().solve(prepared)
+
+    assert result.optimality_proven
+    assert clock.call_count == 2
+    assert 'bounds_ms' not in result.statistics
+    assert 'propagation_ms' not in result.statistics
+
+
+def test_propagation_timeout_records_time_and_undoes_placement(monkeypatch, prepared):
+    config = replace(
+        prepared.config, use_forward_checking=True, search_timeout_seconds=1,
+        collect_phase_timing=True,
+    )
+    prepared = replace(prepared, config=config)
+    solver = CSPScheduler()
+    clock = 0.0
+    seen_states = []
+
+    def time_out(remaining, domains, state):
+        nonlocal clock
+        assert state.get_assignments()
+        seen_states.append(state)
+        clock = 2.0
+        raise TimeoutError
+
+    monkeypatch.setattr(csp_module, 'perf_counter', lambda: clock)
+    monkeypatch.setattr(solver, 'forward_check', time_out)
+    result = solver.solve(prepared)
+
+    assert result.timed_out and not result.optimality_proven
+    assert ScheduleValidator().validate_schedule(
+        result, prepared.jobs, prepared.servers, prepared.config,
+    ).valid
+    assert len(seen_states) == 1
+    assert not seen_states[0].get_assignments()
+    assert result.statistics['propagation_ms'] == 2000
+    assert result.statistics['bounds_ms'] == 0
 
 
 def test_solve_initializes_private_run_and_builds_result(monkeypatch, jobs, servers, config):
@@ -91,7 +198,10 @@ def test_solve_initializes_private_run_and_builds_result(monkeypatch, jobs, serv
     assert result.invalid_jobs==prepared.invalid_jobs
     assert [(a.job_id,a.input_index) for a in result.assignments]==[('a',1)]
     assert [(j.job_id,j.input_index) for j in result.unscheduled_jobs]==[('b',2)]
-    assert result.statistics=={'timing_scope':'solve','use_mrv':True,'use_forward_checking':True}
+    assert result.statistics == {
+        'timing_scope': 'solve', 'use_mrv': True, 'use_forward_checking': True,
+        'use_pruning': True, 'collect_phase_timing': False,
+    }
     assert ScheduleValidator().validate_schedule(result,raw,servers,prepared.config).valid
 
 
