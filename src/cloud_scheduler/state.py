@@ -1,6 +1,8 @@
 """Mutable scheduling state and reversible resource accounting interfaces."""
 from __future__ import annotations
+from collections import defaultdict
 from typing import Mapping
+from .constraints import ConstraintChecker
 from .models import Assignment, Job, Placement, ResourceVector
 from .preprocessing import PreparedInstance
 from .time_utils import occupied_slots
@@ -27,9 +29,23 @@ class ScheduleState:
         """
         self.prepared = prepared
 
-        self._servers = {
-            server.server_id: server for server in prepared.servers
+        self._server_capacities = {
+            server.server_id: server.capacity() for server in prepared.servers
         }
+        incoming_colocation: dict[str, list[str]] = defaultdict(list)
+        incoming_anti_affinity: dict[str, list[str]] = defaultdict(list)
+        for job in prepared.jobs:
+            for neighbor_id in job.same_server_as:
+                incoming_colocation[neighbor_id].append(job.job_id)
+            for neighbor_id in job.different_server_from:
+                incoming_anti_affinity[neighbor_id].append(job.job_id)
+        self._incoming_colocation = {
+            job_id: tuple(neighbors) for job_id, neighbors in incoming_colocation.items()
+        }
+        self._incoming_anti_affinity = {
+            job_id: tuple(neighbors) for job_id, neighbors in incoming_anti_affinity.items()
+        }
+        self._checker = ConstraintChecker()
 
         self._assignments: dict[str, Assignment] = {}
         self._history: list[tuple[str, dict[int, ResourceVector]]] = []
@@ -42,9 +58,45 @@ class ScheduleState:
             server_id: [
                 ResourceVector() for _ in range(slot_count)
             ]
-            for server_id in self._servers
+            for server_id in self._server_capacities
         }
 
+    def get_server_capacity(self, server_id: str) -> ResourceVector | None:
+        """Look up a server's cached capacity.
+
+        Args:
+            server_id: Identifier from a candidate placement.
+
+        Returns:
+            Immutable capacity, or None for an unknown server.
+        """
+        return self._server_capacities.get(server_id)
+
+    def get_assignment(self, job_id: str) -> Assignment | None:
+        """Look up a job's current assignment.
+
+        Args:
+            job_id: Identifier of a candidate or related job.
+
+        Returns:
+            Immutable assignment, or None when the job has no assignment.
+        """
+        return self._assignments.get(job_id)
+
+    def incoming_relationships(self, job_id: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Look up relationships declared by other jobs in the prepared input.
+
+        Args:
+            job_id: Identifier of the candidate job.
+
+        Returns:
+            Job IDs declaring co-location and job IDs declaring anti-affinity,
+            in that order.
+        """
+        return (
+            self._incoming_colocation.get(job_id, ()),
+            self._incoming_anti_affinity.get(job_id, ()),
+        )
 
     def can_place(self, job: Job, placement: Placement) -> bool:
         """Perform all hard checks without mutations; delegate shared checking logic.
@@ -59,11 +111,7 @@ class ScheduleState:
             bool: Whether all hard constraints permit this placement without changing
                 assignments, domains or usage.
         """
-        # Prevent circular import 
-        from .constraints import ConstraintChecker
-
-        checker = ConstraintChecker()
-        return checker.can_place(job, placement, self)
+        return self._checker.can_place(job, placement, self)
 
 
     def place(self, job: Job, placement: Placement) -> Assignment:
@@ -179,7 +227,7 @@ class ScheduleState:
             TypeError: minute is not an int type
             ValueError: minute is outside the configured horizon.
         """
-        if server_id not in self._servers:
+        if server_id not in self._server_capacities:
             raise KeyError(server_id)
 
         if isinstance(minute, bool) or not isinstance(minute, int):
@@ -207,7 +255,7 @@ class ScheduleState:
             TypeError: slot_index is not an integer, or is a boolean.
             ValueError: slot_index is outside the available slots.
         """
-        if server_id not in self._servers:
+        if server_id not in self._server_capacities:
             raise KeyError(server_id)
 
         if isinstance(slot_index, bool) or not isinstance(slot_index, int):

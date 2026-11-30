@@ -1,9 +1,13 @@
 """Read-only hard-constraint checking contracts."""
-from typing import Mapping
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Mapping
 from .config import SchedulerConfig
-from .models import Assignment, Job, Placement, Server, ResourceVector
-from .state import ScheduleState
+from .models import Assignment, Job, Placement
 from .time_utils import occupied_slots
+
+if TYPE_CHECKING:
+    from .state import ScheduleState
 
 class ConstraintChecker:
     """All checks are pure; direct relationships are symmetric and conditional."""
@@ -59,13 +63,10 @@ class ConstraintChecker:
                 every occupied slot on the selected server. Other servers and
                 boundary-touching intervals do not contribute.
         """
-        server = next(
-            server for server in state.prepared.servers
-                if server.server_id == placement.server_id
-        )
-        capacity =server.capacity()
+        capacity = state.get_server_capacity(placement.server_id)
+        if capacity is None:
+            raise StopIteration
         requirements = job.resource_requirements()
-
 
         for slot in occupied_slots(job, placement, state.prepared.config):
             current_usage = state.get_usage_by_slot(placement.server_id, slot)
@@ -175,22 +176,23 @@ class ConstraintChecker:
             bool: True only if all hard constraints hold. Unknown servers and duplicate
                 job assignments return False. No assignments or usage are changed.
         """
-        assignments = state.get_assignments()
-        jobs = {
-            existing_job.job_id: existing_job
-            for existing_job in state.prepared.jobs
-        }
-
-        if placement.server_id not in [server.server_id for server in state.prepared.servers]:
+        server_id = placement.server_id
+        if state.get_server_capacity(server_id) is None:
+            return False
+        if state.get_assignment(job.job_id) is not None:
+            return False
+        if not self.check_time_window(job, placement, state.prepared.config):
+            return False
+        if not self.check_server_pinning(job, placement):
             return False
 
-        if job.job_id in assignments:
-            return False
-
-        return (
-            self.check_time_window(job, placement, state.prepared.config) and
-            self.check_server_pinning(job, placement) and
-            self.check_colocation(job, placement, assignments, jobs) and
-            self.check_anti_affinity(job, placement, assignments, jobs) and
-            self.check_resource_capacity(job, placement, state)
-        )
+        incoming_colocation, incoming_anti_affinity = state.incoming_relationships(job.job_id)
+        for neighbor_id in job.same_server_as + incoming_colocation:
+            assignment = state.get_assignment(neighbor_id)
+            if assignment is not None and assignment.server_id != server_id:
+                return False
+        for neighbor_id in job.different_server_from + incoming_anti_affinity:
+            assignment = state.get_assignment(neighbor_id)
+            if assignment is not None and assignment.server_id == server_id:
+                return False
+        return self.check_resource_capacity(job, placement, state)
