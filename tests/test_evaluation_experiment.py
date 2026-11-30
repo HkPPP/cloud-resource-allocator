@@ -21,7 +21,7 @@ def experiment(repo_root):
     return module
 
 
-@pytest.mark.parametrize("available,attempts,complete", [(True, 31, True), (False, 22, False)])
+@pytest.mark.parametrize("available,attempts,complete", [(True, 22, True), (False, 13, False)])
 def test_two_stage_protocol(experiment, monkeypatch, repo_root, tmp_path, available, attempts, complete):
     """Transfer only successful pairs and retain explicit unavailable observations.
 
@@ -52,6 +52,7 @@ def test_two_stage_protocol(experiment, monkeypatch, repo_root, tmp_path, availa
             dict: Deterministic status and quality fields.
         """
         assert len(bundle["jobs"]) == 100 and timeout == 30
+        assert objectives.index("max_jobs") < objectives.index("min_active_servers")
         return {
             "scenario": scenario, "variant": variant, "objectives": list(objectives),
             "stage": stage, "configuration": experiment.configuration_id(variant, objectives),
@@ -65,7 +66,7 @@ def test_two_stage_protocol(experiment, monkeypatch, repo_root, tmp_path, availa
     assert report["complete"] is complete
     assert len(report["selected"]) == (3 if available else 0)
     assert sum(row["variant"] == "Greedy" for row in report["rows"]) == 4
-    assert len([row for row in report["rows"] if row["stage"] == "selection"]) == 19
+    assert len([row for row in report["rows"] if row["stage"] == "selection"]) == 10
     for row in report["rows"]:
         if row["stage"] == "transfer" and row["variant"] != "Greedy":
             assert row["configuration"] in report["selected"]

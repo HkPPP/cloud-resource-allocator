@@ -25,6 +25,9 @@ from cloud_scheduler.schedulers.greedy import GreedyScheduler
 SCENARIOS = ("overloaded", "realistic_daily", "gpu_bottleneck", "tight_windows")
 VARIANTS = {"BT": (False, False), "BT+FC": (False, True), "BT+FC+MRV": (True, True)}
 OBJECTIVES = ("max_jobs", "min_wait", "min_active_servers")
+PRIORITY_ORDERS = tuple(order for order in permutations(OBJECTIVES)
+                        if order.index("max_jobs") < order.index("min_active_servers"))
+PLANNED_RUNS = 1 + len(VARIANTS) * len(PRIORITY_ORDERS) + 3 * 4
 
 
 def configuration_id(variant: str, objectives: tuple[str, ...]) -> str:
@@ -167,7 +170,7 @@ def run_experiment(root: Path, timeout: float = 30, progress=print) -> dict:
 
     attempt("overloaded", "Greedy", OBJECTIVES, "selection")
     for variant in VARIANTS:
-        for priorities in permutations(OBJECTIVES):
+        for priorities in PRIORITY_ORDERS:
             attempt("overloaded", variant, priorities, "selection")
     selected = select_top(rows)
     for scenario in SCENARIOS[1:]:
@@ -183,14 +186,14 @@ def run_experiment(root: Path, timeout: float = 30, progress=print) -> dict:
             git_info[label] = "unavailable"
     return {
         "rows": rows, "selected": [row["configuration"] for row in selected],
-        "planned_runs": 31, "attempted_runs": len(rows),
-        "complete": len(rows) == 31 and all(row["status"] == "ok" for row in rows),
+        "planned_runs": PLANNED_RUNS, "attempted_runs": len(rows),
+        "complete": len(rows) == PLANNED_RUNS and all(row["status"] == "ok" for row in rows),
         "metadata": {
             "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
             "python": sys.version, "platform": platform.platform(),
             "processor": platform.processor(), "git": git_info,
             "timeout_seconds": timeout, "timing_scope": "solve; excludes preparation and validation",
-            "input_sha256": hashes, "repetitions": 1,
+            "input_sha256": hashes, "repetitions": 1, "priority_orders": PRIORITY_ORDERS,
             "ranking": "scheduled descending, total wait ascending, active servers ascending, runtime ascending, ID",
         },
     }
