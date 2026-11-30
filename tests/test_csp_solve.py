@@ -1,11 +1,41 @@
 """CSP run orchestration with controlled search callbacks, not a search implementation."""
 from dataclasses import replace
+from unittest.mock import patch
 import pytest
 import cloud_scheduler.schedulers.csp as csp_module
 from cloud_scheduler.models import Job, Server
 from cloud_scheduler.preprocessing import preprocess_inputs
 from cloud_scheduler.schedulers.csp import CSPScheduler
 from cloud_scheduler.evaluation.validator import ScheduleValidator
+
+
+@pytest.mark.parametrize('use_forward_checking', [False, True])
+def test_mrv_reuses_filtered_domains_during_search(jobs, servers, config, use_forward_checking):
+    prepared = preprocess_inputs(
+        jobs, servers, replace(config, use_mrv=True, use_forward_checking=use_forward_checking),
+    )
+    solver = CSPScheduler()
+    select_next_job = solver.select_next_job
+    checks_per_selection = []
+
+    def record_selection(remaining, domains, state, use_mrv, **kwargs):
+        with patch.object(state, 'can_place', wraps=state.can_place) as can_place:
+            selected = select_next_job(remaining, domains, state, use_mrv, **kwargs)
+        checks_per_selection.append(can_place.call_count)
+        return selected
+
+    with patch.object(solver, 'select_next_job', side_effect=record_selection):
+        result = solver.solve(prepared)
+
+    assert result.optimality_proven
+    assert len(result.assignments) == len(jobs)
+    root_checks, *child_checks = checks_per_selection
+    assert root_checks > 0
+    assert child_checks
+    if use_forward_checking:
+        assert all(count == 0 for count in child_checks)
+    else:
+        assert all(count > 0 for count in child_checks)
 
 
 def test_solve_initializes_private_run_and_builds_result(monkeypatch, jobs, servers, config):

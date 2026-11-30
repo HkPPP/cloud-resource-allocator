@@ -155,7 +155,10 @@ class CSPScheduler(BaseScheduler):
             },
         )
 
-    def backtrack(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> None:
+    def backtrack(
+        self, remaining: Sequence[Job], domains: Domains, state: ScheduleState,
+        prepared: PreparedInstance, *, domains_filtered: bool = False,
+    ) -> None:
         """Explore real placements and UNASSIGNED, checking hard constraints.
         Maintain incumbent and timeout checks; undo every decision and domain deletion
         on all exits. A complete branch assigns or omits every valid job.
@@ -169,6 +172,8 @@ class CSPScheduler(BaseScheduler):
             prepared: Immutable normalized input containing valid jobs, servers,
                 configuration, initial domains, indexed errors and original submission
                 identities.
+            domains_filtered: Whether forward checking filtered these domains against
+                the current state before entering this node.
 
         Returns:
             None: Updates the solver-owned best incumbent as branches are explored.
@@ -192,9 +197,13 @@ class CSPScheduler(BaseScheduler):
         if self.should_prune(remaining, domains, state, prepared):
             return
 
-        job = self.select_next_job(remaining, domains, state, prepared.config.use_mrv)
+        job = self.select_next_job(
+            remaining, domains, state, prepared.config.use_mrv,
+            domains_filtered=domains_filtered,
+        )
 
         next_remaining = tuple(other for other in remaining if other.job_id != job.job_id)
+        use_forward_checking = prepared.config.use_forward_checking
 
         for value in self.order_domain_values(job, domains, prepared):
             if self.is_deadline():
@@ -216,16 +225,22 @@ class CSPScheduler(BaseScheduler):
                 branch_domains = domains.copy()
                 del branch_domains[job.job_id]
 
-                if prepared.config.use_forward_checking:
+                if use_forward_checking:
                     branch_domains = self.propagate_constraints(next_remaining, branch_domains, state, prepared)
 
-                self.backtrack(next_remaining, branch_domains, state, prepared)
+                self.backtrack(
+                    next_remaining, branch_domains, state, prepared,
+                    domains_filtered=use_forward_checking,
+                )
 
             finally:
                 if placed:
                     state.undo(job.job_id)
 
-    def select_next_job(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, use_mrv: bool) -> Job:
+    def select_next_job(
+        self, remaining: Sequence[Job], domains: Domains, state: ScheduleState,
+        use_mrv: bool, *, domains_filtered: bool = False,
+    ) -> Job:
         """Use input order for BT, or fewest currently feasible REAL placements for MRV.
         Exclude UNASSIGNED from counts; ties use input order; zero is a valid count.
         Raise ValueError when no remaining jobs exist.
@@ -238,6 +253,8 @@ class CSPScheduler(BaseScheduler):
                 usage. Read-only unless mutation is explicitly described above.
             use_mrv: Whether to select by feasible real-placement count. False preserves
                 input order; UNASSIGNED is never counted.
+            domains_filtered: Whether all remaining real placements were already
+                checked against the current state.
 
         Returns:
             Job: First undecided input-order job for basic BT, or the job with fewest
@@ -251,8 +268,18 @@ class CSPScheduler(BaseScheduler):
         if not use_mrv:
             return remaining[0]
 
-        return min(remaining, 
-                   key=lambda job: sum(1 for value in domains[job.job_id] if isinstance(value, Placement) and state.can_place(job, value)))
+        if domains_filtered:
+            return min(
+                remaining,
+                key=lambda job: sum(1 for value in domains[job.job_id] if isinstance(value, Placement)),
+            )
+        return min(
+            remaining,
+            key=lambda job: sum(
+                1 for value in domains[job.job_id]
+                if isinstance(value, Placement) and state.can_place(job, value)
+            ),
+        )
 
     def order_domain_values(self, job: Job, domains: Domains, prepared: PreparedInstance) -> tuple[DomainValue, ...]:
         """Return candidates by ascending start then input server order, UNASSIGNED last.

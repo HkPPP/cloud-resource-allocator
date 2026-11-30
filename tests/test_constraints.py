@@ -267,6 +267,27 @@ def test_unrelated_assigned_jobs_do_not_create_affinity_constraints(jobs):
         assert checker.check_colocation(jobs[1],Placement(server,0),assigned,mapping)
         assert checker.check_anti_affinity(jobs[1],Placement(server,0),assigned,mapping)
 
+@pytest.mark.parametrize(
+    ('relation', 'blocked_server'),
+    [('same_server_as', 'cpu'), ('different_server_from', 'gpu')],
+)
+def test_can_place_checks_incoming_relationship_after_copy_and_undo(
+    state_factory, relation, blocked_server,
+):
+    candidate = Job('candidate', 1, 1, 15, deadline_minute=60)
+    neighbor = Job('neighbor', 1, 1, 15, deadline_minute=60,
+                   **{relation: ('candidate',)})
+    state = state_factory([candidate, neighbor])
+    state.place(neighbor, Placement('gpu', 0))
+    placement = Placement(blocked_server, 15)
+
+    branch = state.copy()
+    assert not branch.can_place(candidate, placement)
+    branch.undo(neighbor.job_id)
+    assert branch.can_place(candidate, placement)
+    assert not state.can_place(candidate, placement)
+
+
 @pytest.mark.parametrize('checker_method', ['can_place','state_can_place'])
 def test_can_place_accepts_feasible_candidate_without_mutation(checker_method,state_factory,jobs):
     """Accept a valid overlapping candidate while keeping the tracker unchanged.
