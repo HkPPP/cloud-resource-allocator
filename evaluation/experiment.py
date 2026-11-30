@@ -30,6 +30,59 @@ PRIORITY_ORDERS = tuple(order for order in permutations(OBJECTIVES)
 PLANNED_RUNS = 1 + len(VARIANTS) * len(PRIORITY_ORDERS) + 3 * 4
 
 
+def implementation_fingerprint(root: Path) -> str:
+    """Identify the scheduler and experiment implementation independently of Git.
+
+    Args:
+        root: Repository containing the package and evaluation runner.
+
+    Returns:
+        str: SHA-256 of relative source paths and contents, including uncommitted
+            edits but excluding notebook outputs and generated reports.
+    """
+    digest = sha256()
+    paths = [*sorted((root / "src/cloud_scheduler").rglob("*.py")),
+             root / "evaluation/experiment.py"]
+    for path in paths:
+        digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return digest.hexdigest()
+
+
+def load_saved_report(path: Path, root: Path, timeout: float) -> dict:
+    """Load observations only when their implementation and settings still match.
+
+    Args:
+        path: Saved full JSON report to reuse.
+        root: Current repository and workload location.
+        timeout: Intended common CSP solve budget in seconds.
+
+    Returns:
+        dict: Matching saved report without changing its observations or provenance.
+
+    Raises:
+        ValueError: Cache predates provenance tracking or differs from current
+            code, workloads, timeout or experiment priority orders.
+    """
+    report = json.loads(path.read_text(encoding="utf-8"))
+    metadata = report.get("metadata", {})
+    differences = []
+    if metadata.get("implementation_sha256") != implementation_fingerprint(root):
+        differences.append("scheduler/evaluation implementation")
+    expected_hashes = {name: sha256((root / "data/scenarios" / f"{name}.json").read_bytes()).hexdigest()
+                       for name in SCENARIOS}
+    if metadata.get("input_sha256") != expected_hashes:
+        differences.append("workload inputs")
+    if metadata.get("timeout_seconds") != timeout:
+        differences.append("timeout budget")
+    if metadata.get("priority_orders") != [list(order) for order in PRIORITY_ORDERS]:
+        differences.append("objective priorities")
+    if differences:
+        raise ValueError("Saved report does not match current " + ", ".join(differences)
+                         + ". Set REUSE_LATEST_REPORT = False and run a fresh experiment.")
+    return report
+
+
 def configuration_id(variant: str, objectives: tuple[str, ...]) -> str:
     """Give a variant and policy pair an unambiguous display identifier.
 
@@ -96,6 +149,8 @@ def run_one(bundle: dict, scenario: str, variant: str, objectives: tuple[str, ..
         row.update(asdict(MetricsCalculator().calculate(result, prepared.jobs, servers, config)))
         row.update(
             status="ok", scheduled_count=len(result.assignments),
+            time_to_best_ms=(elapsed if variant == "Greedy"
+                             else result.statistics.get("time_to_best_ms")),
             total_waiting_minutes=sum(a.start_minute - jobs[a.job_id].release_minute
                                       for a in result.assignments),
             active_servers=len({a.server_id for a in result.assignments}),
@@ -130,7 +185,7 @@ def select_top(rows: list[dict], count: int = 3) -> list[dict]:
     ))[:count]
 
 
-def run_experiment(root: Path, timeout: float = 30, progress=print) -> dict:
+def run_experiment(root: Path, timeout: float = 600, progress=print) -> dict:
     """Execute 19 selection runs followed by up to 12 transfer runs.
 
     Args:
@@ -144,6 +199,7 @@ def run_experiment(root: Path, timeout: float = 30, progress=print) -> dict:
             Greedy still runs on all profiles. Original input order is preserved.
     """
     SchedulerConfig(search_timeout_seconds=timeout).validate()
+    source_fingerprint = implementation_fingerprint(root)
     bundles = {}
     hashes = {}
     for name in SCENARIOS:
@@ -194,6 +250,7 @@ def run_experiment(root: Path, timeout: float = 30, progress=print) -> dict:
             "processor": platform.processor(), "git": git_info,
             "timeout_seconds": timeout, "timing_scope": "solve; excludes preparation and validation",
             "input_sha256": hashes, "repetitions": 1, "priority_orders": PRIORITY_ORDERS,
+            "implementation_sha256": source_fingerprint,
             "ranking": "scheduled descending, total wait ascending, active servers ascending, runtime ascending, ID",
         },
     }

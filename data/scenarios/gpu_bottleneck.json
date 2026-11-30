@@ -1360,7 +1360,7 @@
   "metadata": {
     "profile": "gpu_bottleneck",
     "seed": 20261131,
-    "generator_version": 1,
+    "generator_version": 2,
     "job_count": 100,
     "shuffle": "once during generation; preserve saved order",
     "relationships": "five compatible pins; no co-location or anti-affinity edges",
@@ -1414,6 +1414,13 @@
         "min": 9,
         "median": 30.0,
         "max": 102
+      },
+      "jobs_over_half_server_capacity": 60,
+      "jobs_over_half_server_capacity_by_resource": {
+        "cpu": 0,
+        "ram_gb": 0,
+        "gpu": 60,
+        "storage_gb": 0
       }
     }
   }

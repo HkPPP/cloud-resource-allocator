@@ -1360,7 +1360,7 @@
   "metadata": {
     "profile": "realistic_daily",
     "seed": 20261130,
-    "generator_version": 1,
+    "generator_version": 2,
     "job_count": 100,
     "shuffle": "once during generation; preserve saved order",
     "relationships": "five compatible pins; no co-location or anti-affinity edges",
@@ -1414,6 +1414,13 @@
         "min": 5,
         "median": 54.0,
         "max": 150
+      },
+      "jobs_over_half_server_capacity": 0,
+      "jobs_over_half_server_capacity_by_resource": {
+        "cpu": 0,
+        "ram_gb": 0,
+        "gpu": 0,
+        "storage_gb": 0
       }
     }
   }

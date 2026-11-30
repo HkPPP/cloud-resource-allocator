@@ -7,6 +7,39 @@ from cloud_scheduler.models import Job, Server
 from cloud_scheduler.preprocessing import preprocess_inputs
 from cloud_scheduler.schedulers.csp import CSPScheduler
 from cloud_scheduler.evaluation.validator import ScheduleValidator
+from cloud_scheduler.state import ScheduleState
+
+
+def test_time_to_best_changes_only_for_strict_improvements(monkeypatch, prepared):
+    """Keep the returned schedule's improvement time through ties and worse leaves.
+
+    Args:
+        monkeypatch: Fixture supplying a controlled monotonic clock.
+        prepared: Valid two-job instance with max-jobs-first objectives.
+
+    Returns:
+        None: Only strict incumbent improvements update the saved elapsed time.
+    """
+    solver = CSPScheduler()
+    solver._solve_started = 10.0
+    clock = [10.25]
+    monkeypatch.setattr(csp_module, 'perf_counter', lambda: clock[0])
+    solver.update_best_solution({}, prepared)
+    assert solver._time_to_best_ms == 0
+    state = ScheduleState(prepared)
+    domains = dict(prepared.domains)
+    state.place(prepared.jobs[0], domains[prepared.jobs[0].job_id][0])
+    solver.update_best_solution(state.get_assignments(), prepared)
+    assert solver._time_to_best_ms == 250
+    clock[0] = 11.0
+    solver.update_best_solution(state.get_assignments(), prepared)
+    solver.update_best_solution({}, prepared)
+    assert solver._time_to_best_ms == 250
+    clock[0] = 11.5
+    job = prepared.jobs[1]
+    state.place(job, domains[job.job_id][0])
+    solver.update_best_solution(state.get_assignments(), prepared)
+    assert solver._time_to_best_ms == 1500
 
 
 @pytest.mark.parametrize('use_forward_checking', [False, True])
@@ -91,7 +124,8 @@ def test_solve_initializes_private_run_and_builds_result(monkeypatch, jobs, serv
     assert result.invalid_jobs==prepared.invalid_jobs
     assert [(a.job_id,a.input_index) for a in result.assignments]==[('a',1)]
     assert [(j.job_id,j.input_index) for j in result.unscheduled_jobs]==[('b',2)]
-    assert result.statistics=={'timing_scope':'solve','use_mrv':True,'use_forward_checking':True}
+    assert result.statistics=={'timing_scope':'solve','use_mrv':True,'use_forward_checking':True,
+                              'time_to_best_ms':0.0}
     assert ScheduleValidator().validate_schedule(result,raw,servers,prepared.config).valid
 
 

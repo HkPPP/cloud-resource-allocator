@@ -33,6 +33,8 @@ class CSPScheduler(BaseScheduler):
         self._search_nodes: int = 0
         self._deadline: float | None = None
         self._timed_out: bool = False
+        self._solve_started: float | None = None
+        self._time_to_best_ms: float = 0.0
 
     def _prepare_servers(self, prepared: PreparedInstance) -> None:
         """Cache deterministic server order for the prepared input.
@@ -114,6 +116,8 @@ class CSPScheduler(BaseScheduler):
                 bounds establish optimality.
         """
         started = perf_counter()
+        self._solve_started = started
+        self._time_to_best_ms = 0.0
         if self._server_order_prepared is not prepared:
             self._prepare_servers(prepared)
         self._best_assignments = {}
@@ -152,6 +156,7 @@ class CSPScheduler(BaseScheduler):
                 "timing_scope": "solve",
                 "use_mrv": prepared.config.use_mrv,
                 "use_forward_checking": prepared.config.use_forward_checking,
+                "time_to_best_ms": self._time_to_best_ms,
             },
         )
 
@@ -380,6 +385,8 @@ class CSPScheduler(BaseScheduler):
             return
         score = tuple(_OBJECTIVES[name].evaluate(candidate, jobs) for name in objectives)
         self._best_assignments, self._best_score = snapshot, score
+        if snapshot and self._solve_started is not None:
+            self._time_to_best_ms = (perf_counter() - self._solve_started) * 1000
 
     def should_prune(self, remaining: Sequence[Job], domains: Domains, state: ScheduleState, prepared: PreparedInstance) -> bool:
         """Use admissible bounds against incumbent, respecting each objective direction.

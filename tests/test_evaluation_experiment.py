@@ -61,7 +61,7 @@ def test_two_stage_protocol(experiment, monkeypatch, repo_root, tmp_path, availa
             "runtime_ms": 1, "timed_out": True,
         }
     monkeypatch.setattr(experiment, "run_one", fake_run)
-    report = experiment.run_experiment(repo_root, progress=lambda _: None)
+    report = experiment.run_experiment(repo_root, timeout=30, progress=lambda _: None)
     assert report["attempted_runs"] == attempts
     assert report["complete"] is complete
     assert len(report["selected"]) == (3 if available else 0)
@@ -73,6 +73,13 @@ def test_two_stage_protocol(experiment, monkeypatch, repo_root, tmp_path, availa
     experiment.save_report(report, tmp_path)
     assert json.loads((tmp_path / "report.json").read_text())["complete"] is complete
     assert len((tmp_path / "runs.csv").read_text().splitlines()) == attempts + 1
+    cached = experiment.load_saved_report(tmp_path / "report.json", repo_root, 30)
+    assert cached["attempted_runs"] == attempts
+    with pytest.raises(ValueError, match="timeout budget"):
+        experiment.load_saved_report(tmp_path / "report.json", repo_root, 60)
+    monkeypatch.setattr(experiment, "implementation_fingerprint", lambda _: "changed source")
+    with pytest.raises(ValueError, match="implementation"):
+        experiment.load_saved_report(tmp_path / "report.json", repo_root, 30)
 
 
 def test_ranking_prefers_quality_and_excludes_failed_runs(experiment):
@@ -96,3 +103,22 @@ def test_ranking_prefers_quality_and_excludes_failed_runs(experiment):
     rows.append(base | {"configuration": "greedy", "variant": "Greedy", "scheduled_count": 100})
     assert [row["configuration"] for row in experiment.select_top(rows)] == [
         "more jobs", "less wait", "fewer servers"]
+
+
+def test_current_schedulers_integrate_with_full_protocol(experiment, repo_root):
+    """Exercise the merged schedulers under a short budget on all four profiles.
+
+    Args:
+        experiment: Loaded runner module using the actual production schedulers.
+        repo_root: Repository containing generated workload bundles.
+
+    Returns:
+        None: All 22 attempts must produce independently validated schedules;
+            this checks integration, not benchmark quality or timing thresholds.
+    """
+    report = experiment.run_experiment(repo_root, timeout=0.01, progress=lambda _: None)
+    assert report["complete"]
+    assert report["attempted_runs"] == 22
+    assert all(row["status"] == "ok" for row in report["rows"]), [
+        (row["configuration"], row.get("error")) for row in report["rows"]
+        if row["status"] != "ok"]
