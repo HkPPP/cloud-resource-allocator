@@ -11,6 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9"]
+evaluation = ["jupyterlab>=4,<5", "ipykernel>=6,<8", "nbformat>=5,<6", "nbclient>=0.10,<1", "pandas>=2,<3", "matplotlib>=3.8,<4"]
 
 [project.scripts]
 cloud-scheduler = "cloud_scheduler.cli:main"

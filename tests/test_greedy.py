@@ -38,7 +38,7 @@ def test_documented_scenarios(name,repo_root):
     Returns:
         None. Test assertions report behavioral failures through pytest.
     """
-    d=json.loads((repo_root/'data'/'scenarios'/f'{name}.json').read_text(encoding="utf-8"))
+    d=json.loads((repo_root/'tests'/'fixtures'/'scenarios'/f'{name}.json').read_text(encoding="utf-8"))
     cfg=SchedulerConfig(**(d['config'] | {'objectives':tuple(d['config']['objectives'])}))
     r=GreedyScheduler().schedule(d['jobs'],[Server(**s) for s in d['servers']],cfg)
     assert len(r.assignments)==d['expected']['greedy_count']
