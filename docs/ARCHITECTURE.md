@@ -1,103 +1,93 @@
 # Architecture and input contracts
 
-See [component interaction diagrams](COMPONENT_INTERACTIONS.md) for the input
-pipeline, solver internals, independent evaluation and benchmark flow.
-You can also [open the diagram as an image](diagrams/component-interactions.png).
+The CLI loads three JSON files: configuration, server inventory, and job
+submissions. Both solvers use the same preprocessing and validation pipeline.
+The [component diagrams](COMPONENT_INTERACTIONS.md) trace one submission from
+input to result.
 
-Function docstrings describe purpose, each explicit parameter in an `Args`
-section, and return values in a `Returns` section. Units, empty cases, mutation
-rules and relevant exceptions are included in the contract. The documentation
-test checks that these sections and parameter descriptions remain present.
+## Package layout
 
-## Modules and classes
+Paths below are relative to `src/cloud_scheduler/`.
 
 | Module | Responsibility |
 | --- | --- |
-| models | ResourceVector: four resource units/arithmetic; Server: inventory/capacity; Job: demand/time/relationships; Placement: candidate; Assignment: indexed final interval; Unassigned/UNASSIGNED: omission; JobStatus: classifications; InvalidJob: indexed structured errors; UnscheduledJob: valid omission; ScheduleResult: assignments/classifications/performance. |
-| config | SchedulerConfig: immutable horizon/grid/objectives/technique flags and validation; OBJECTIVE_NAMES restricts the initial objective vocabulary. |
-| preprocessing | Global and per-record validation, reference normalization, original input identity, deeply immutable PreparedInstance and shared pipeline. |
-| domains | InitialDomainBuilder: unary hardware, pin and time filtering; never filter against hypothetical assignments. |
-| constraints | ConstraintChecker: pure checks of time, cumulative resources, pins and direct conditional relationships. |
-| state | ScheduleState: private usage arrays and temporary assignments with atomic placement, exact undo and independent copies. |
-| objectives | Direction and abstract Objective; MaxJobs, MinWait, MinActiveServers; compare_schedules compares complete feasible schedules lexicographically. |
-| io | UTF-8 JSON transport via pathlib, semantic config/inventory/raw-record loaders. Configuration and inventory loaders validate inputs; the job loader preserves raw records for indexed preprocessing. |
-| schedulers/base | BaseScheduler: shared raw-input pipeline; solve takes an immutable prepared input for fair benchmark reuse. |
-| schedulers/greedy | GreedyScheduler: input order, earliest start, server input order, irrevocable first fit. |
-| schedulers/csp | CSPScheduler: configurable search/propagation hooks, incumbent snapshots, reversible domains and admissible bounds. |
-| evaluation/validator | ValidationReport and ScheduleValidator reconstruct independent usage and verify constraints/classification. Never import state tracking. |
-| evaluation/metrics | MetricsReport and MetricsCalculator: quality, full-horizon capacity-time utilization and per-run performance. |
-| evaluation/benchmark | BenchmarkReport and BenchmarkRunner: isolate solvers, validate outputs, aggregate real measurements. |
-| cli / __main__ / main.py | Portable argument parsing, explicit input paths and explicit errors for unavailable features. |
+| `models.py`, `config.py` | Define resources, jobs, servers, placements, indexed results, and immutable scheduling options. |
+| `io.py`, `preprocessing.py` | Load JSON, validate global inputs, classify individual records, and normalize references. |
+| `domains.py` | Generate initial placements using hardware, pins, and time windows. |
+| `constraints.py`, `state.py` | Check candidate feasibility and track reversible per-server, per-slot usage. |
+| `objectives.py` | Score complete schedules and compare them in configured priority order. |
+| `schedulers/` | Share the raw-input pipeline across Greedy First-Fit and CSP search. |
+| `evaluation/validator.py` | Reconstruct usage from final assignments and verify each submission's classification. |
+| `evaluation/metrics.py`, `evaluation/benchmark.py` | Compute schedule metrics and aggregate repeated solver runs on prepared inputs. |
+| `cli.py`, `__main__.py` | Parse command-line options and emit validated JSON results. |
 
-## Identity, parsing and validation
+The repository-level [evaluation directory](../evaluation/) contains the
+two-stage experiment, notebook, and diagnostics. Package function docstrings
+document parameters and return values. A documentation test checks both.
 
-A job file is a JSON array; each element gets its original zero-based input_index,
-even when not an object. Parse JSON before constructing Job. Missing fields or
-malformed objects become InvalidJob entries; a syntactically invalid file aborts.
-All occurrences of a duplicate job ID are invalid; duplicate server IDs invalidate
-the entire inventory. Keep indexed errors when an ID is absent. Assignments and
-UnscheduledJob also carry input_index, enabling exact per-submission accounting.
-Collect multiple errors in one InvalidJob with parallel error_codes/reasons tuples.
+## Input identity and errors
 
-Global config/inventory errors raise ValueError; file I/O errors propagate. Empty
-job lists and empty inventories are allowed. No hardware fit yields a valid job
-with only UNASSIGNED. Unknown fields are errors, not silently ignored.
+A job file contains a JSON array. Every element keeps its zero-based
+`input_index`, including a malformed record or a record without a job ID.
+Each index appears once in the result.
 
-CPU/GPU and all time values must be integers, excluding bool; RAM/storage must be
-finite nonnegative numeric GB values, excluding bool. Duration is positive.
-ResourceVector arithmetic may have signed intermediates; actual demands/usage may
-not. Floating resource values need documented consistent numeric tolerance if
-fractional GB values are supported; time is always exact integer arithmetic.
+| Input condition | Outcome |
+| --- | --- |
+| Malformed JSON, invalid configuration, or invalid inventory (including duplicate server IDs) | The run fails. |
+| Malformed job, unknown field, or duplicate job ID | An indexed `InvalidJob` records the errors. All occurrences of a duplicate ID are invalid. |
+| Valid job with no hardware fit | Its only domain value is `UNASSIGNED`. It appears as unscheduled. |
+| Empty jobs array or empty inventory | The input is accepted. |
 
-Release defaults to zero; deadline defaults to horizon during preprocessing.
-Reject negative release, misaligned times, and a window shorter than duration.
-A consistent aligned request extending beyond the horizon remains valid; candidate
-ends are limited to min(deadline,horizon). Thus a release at/after horizon can
-leave a valid job unscheduled. No pausing, migration or preemption is allowed.
+CPU, GPU, and time values use integers. RAM and storage use finite,
+nonnegative GB values. Boolean values are invalid as quantities.
+Job duration must be positive.
+
+Release defaults to zero and deadline defaults to the horizon. Time values
+align to the slot grid. A window shorter than the job duration is invalid.
+A valid window may extend beyond the horizon, but each candidate must finish
+by the earlier of its deadline and the horizon. A release at or after the
+horizon therefore leaves the job with no real placement.
 
 ## Relationships
 
-Check original declarations for unknown targets before symmetric normalization.
-Unknown job/server references invalidate the declarer. Known invalid targets are
-removed without cascading. Self same-server edges are discarded; self different-
-server edges are invalid. A direct pair requiring both same/different servers
-invalidates both endpoints. Errors merge with existing per-record errors.
-Normalize remaining direct edges symmetrically. Do not compute transitive closure.
-For A=B, B=C, A!=C, skipping B permits A and C on different servers. Different
-pins in a same-server pair or longer inconsistent cycles constrain feasible subsets
-and do not themselves invalidate otherwise valid jobs. Relationships apply even
-when assigned jobs execute at different times.
+Preprocessing checks declared references before normalizing direct edges in
+both directions. An unknown job or server invalidates the declaring job. An
+edge to a known invalid job is removed without invalidating its neighbor.
 
-## State and timing
+A self co-location edge is redundant and discarded. A self anti-affinity edge
+is invalid. If a direct pair requires both co-location and anti-affinity, both
+endpoints are invalid. Different pins in a co-location pair can make the pair
+impossible to schedule together while each job remains valid.
 
-PreparedInstance contains only frozen dataclasses and tuples, including domains;
-valid Job relationship fields and config objectives must be tuples after preparing.
-Keep valid ID-to-input-index pairs so reference errors retain original identity.
-Each solve copies domains and creates private state. Failed place changes nothing.
-Each successful placement saves the old immutable values for its occupied slots.
-Undo restores those values directly in reverse placement order across all servers.
-An absent job raises KeyError; an assigned job that is not the latest placement
-raises ValueError. Both failures leave state unchanged. Copies own independent
-usage arrays and undo history. No resource subtraction or schedule reconstruction
-is required.
+Relationships apply only when both endpoints are assigned, even across
+different execution times. If A must share with B and B must share with C,
+omitting B removes both obligations. A and C can then use different servers
+unless they have a direct constraint of their own.
 
-schedule runtime includes preparation; solve runtime excludes shared preparation.
-Use a monotonic clock and put timing_scope in result statistics. Count a search
-node on each entered recursive search state, including the root. Greedy reports
-zero search nodes. Timeout means a configured search deadline interrupted the run;
-Greedy/provenance details must never falsely imply objective optimality.
+## State ownership
 
-## Evaluation interfaces
+`PreparedInstance` holds frozen records and tuples, including initial domains
+and the mapping from valid job IDs to input indices. Each solver run owns its
+mutable state. A failed placement leaves assignments and usage intact.
 
-`BaseScheduler.schedule` independently validates its result before returning it.
-Its measured runtime includes preprocessing and solving, excluding the independent
-validation pass. The CLI emits the existing ScheduleResult schema by default;
-`--metrics` adds a nested MetricsReport. Undefined metrics are JSON null.
+A successful placement saves the previous resource values for its occupied
+slots. Undo restores those exact values in reverse placement order. Undoing
+an absent job raises `KeyError`. Undoing an assigned job out of order raises
+`ValueError`. State copies own independent usage arrays and undo histories.
 
-`BenchmarkRunner.run(schedulers, prepared, repetitions=1)` measures only solve
-calls and validates each result before computing metrics. When prepared input
-contains invalid jobs, supply the original records with `submissions=raw_jobs`;
-normalized errors alone cannot prove whether the original requests were invalid.
-All-valid input can be reconstructed using the prepared ID-to-index mapping.
-Empty benchmark runs have timeout_rate=None. Solver failures propagate rather
-than contributing fabricated measurements.
+## Timing and validation
+
+| Entry point | Measured work | Validation |
+| --- | --- | --- |
+| `BaseScheduler.schedule(...)` | Preprocessing and solve | Validates before returning, outside the measured interval. |
+| `solve(prepared)` | Solve only | The caller validates the returned schedule. |
+| `BenchmarkRunner.run(...)` | Repeated solve calls on the same prepared input | Validates each result before computing metrics. |
+
+The CLI emits a `ScheduleResult`. With `--metrics`, it also includes quality
+and full-horizon utilization metrics. Undefined metrics serialize as JSON
+`null`.
+
+When prepared input contains invalid jobs, pass the original records to
+`BenchmarkRunner.run` as `submissions=raw_jobs` so validation can inspect the
+original errors. For all-valid inputs, the runner can reconstruct submission
+order from the prepared records and indices.

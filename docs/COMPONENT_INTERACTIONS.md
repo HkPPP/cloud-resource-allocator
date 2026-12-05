@@ -1,18 +1,9 @@
 # Component interactions
 
-![Scheduler component interaction diagram](diagrams/component-interactions.png)
-
-Open the [PNG image](diagrams/component-interactions.png) directly, or use the
-[SVG image](diagrams/component-interactions.svg) for sharper zooming and printing.
-The image displays in a standard Markdown preview without a Mermaid extension.
-
-These diagrams describe the component interfaces and planned execution flow.
-The Greedy pipeline and supporting evaluation functions are implemented. CSP
-search and propagation remain unavailable and raise `NotImplementedError`.
-
-The detailed Mermaid diagrams below provide additional views and editable text
-source. Rendering those blocks requires Mermaid support. Both image formats can
-be opened on Windows and Ubuntu.
+The three diagrams below describe the implemented pipeline. The original
+design drawings are archived as [PNG](diagrams/component-interactions.png)
+and [SVG](diagrams/component-interactions.svg) files. Their status labels
+date from before solver implementation.
 
 ## From input files to an evaluated schedule
 
@@ -51,7 +42,7 @@ flowchart TB
         metrics --> metricReport
     end
 
-    output["CLI / caller<br/>Present or serialize results<br/>Optional JSON artifacts in results/"]
+    output["CLI / caller<br/>Present or serialize results<br/>Optional metrics in CLI output"]
     globalError["Abort run with a clear error<br/>Malformed JSON, configuration or inventory"]
 
     entry --> io
@@ -72,8 +63,9 @@ Malformed individual jobs become indexed `InvalidJob` records and remain in the
 final accounting. Valid jobs with no feasible placement become `UnscheduledJob`
 records. A global configuration or inventory error aborts the run.
 
-Evaluation is a separate step after `schedule()` returns. The CLI serializes ScheduleResult as JSON. Independent validation runs before output; `--metrics` additionally computes the
-quality and utilization report.
+`BaseScheduler.schedule()` calls the independent validator before returning.
+The CLI serializes the validated result as JSON. With `--metrics`, it also
+computes quality and utilization metrics.
 
 ## Inside the selected solver
 
@@ -110,7 +102,7 @@ flowchart TB
     prepared --> privateDomains
     prepared -->|initialize private state| state
     first -->|can_place; place first fit| state
-    search -->|can_place; place; undo; restore_state| state
+    search -->|can_place / place / undo| state
     propagation -->|inspect current assignments and usage| state
     state -->|delegate feasibility checks| checker
     checker -->|read usage and assigned neighbors| state
@@ -120,18 +112,15 @@ flowchart TB
     best -->|incumbent snapshot and search statistics| result
 ```
 
-The Greedy and CSP paths are alternatives. Each run creates its own mutable state;
-they share interfaces and input contracts, rather than a live resource tracker.
-Greedy never undoes earlier decisions. CSP must restore assignments, resource
-usage and domain removals exactly when leaving a branch.
+Each solver owns its state. Greedy commits to the first feasible placement.
+CSP restores assignments and slot usage when it leaves a branch. Child
+branches use separate domain mappings.
 
-`ConstraintChecker` reads state without changing it. `ScheduleState.place()` checks
-feasibility before changing usage; failed placement is atomic. Relationships apply
-only when both directly related jobs are scheduled. An omission consumes no
-resources and remains a valid decision even when no real placements survive.
+`ConstraintChecker` reads current usage and assignments.
+`ScheduleState.place()` checks feasibility before updating either.
+An omitted job occupies no slots and imposes no relationship constraints.
 
-`ScheduleValidator` deliberately sits outside this interaction: it rebuilds usage
-from final assignments and never reads the solver's resource tracker.
+`ScheduleValidator` independently rebuilds usage from final assignments.
 
 ## Benchmark reuse and test coverage
 
@@ -154,12 +143,10 @@ flowchart LR
     tests -.->|verify correctness and metrics| validate
 ```
 
-The benchmark path calls `solve(prepared)` directly rather than repeating
-`schedule()` and preprocessing. Pass `submissions=raw_jobs` to the benchmark runner when prepared input contains
-invalid records. This preserves original submission context for independent
-validation; all-valid input can be reconstructed from prepared jobs and indices. Only independently validated runs contribute accepted metrics. Expected
-scenario counts define expected behavior; performance results require measured runs.
+The package benchmark calls `solve(prepared)` repeatedly on one prepared
+instance. If the input includes invalid records, pass `submissions=raw_jobs`
+so validation can inspect the original submissions.
 
-Tests for unavailable features use strict `xfail` limited to
-`NotImplementedError`. See [the development roadmap](IMPLEMENTATION_PLAN.md) for
-implementation dependencies and acceptance criteria.
+The [evaluation notebook](../evaluation/scenario_evaluation.ipynb) runs a
+separate experiment on four full-day workloads. It compares Greedy and CSP
+configurations and exports the recorded schedules, metrics, and diagnostics.

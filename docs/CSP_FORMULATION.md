@@ -1,31 +1,45 @@
 # CSP formulation
 
-For each valid job j, define X_j in D_j = {(server,start)} union {UNASSIGNED}.
-Slots are integer minutes t=k*slot, 0<=k<horizon/slot. Candidate intervals are
-[start,start+duration); end is excluded. Durations/releases/deadlines align with
-slots. Filter individual hardware, pin, release, deadline and horizon constraints.
-Do not initially remove candidates based on assignments that have not happened.
+## Decisions and time
 
-For each server s, occupied slot k and resource r:
+Each valid job has one decision variable. Its domain contains candidate
+`(server, start_minute)` placements and the omission value `UNASSIGNED`.
+Initial candidates satisfy the job's hardware requirements, server pin,
+release time, deadline, and the scheduling horizon.
 
-sum(demand[j,r] for assigned j on s covering k) <= capacity[s,r].
+A placement occupies the half-open interval `[start, start + duration)`.
+Times align to the slot grid. A job ending at minute 30 frees its resources
+for another job starting at minute 30. A scheduled job runs on one server
+for its entire duration.
 
-CPU/RAM/GPU/storage are cumulative; concurrent jobs are allowed. Boundary-touching
-intervals share no slots. Each scheduled job has exactly one continuous interval.
-Pins select one server. Direct same/different-server edges compare server identity
-only when both endpoints are scheduled, regardless of temporal overlap. They are
-symmetric but are not transitively closed across omitted intermediates.
+## Hard constraints
 
-UNASSIGNED consumes nothing, has no placement relationship obligations and is
-always retained. A domain containing only UNASSIGNED is feasible. Invalid jobs
-are excluded before defining variables; unschedulable hardware requests are valid
-variables with no real placements. An all-omitted schedule is feasible.
+- **Capacity.** For each server, slot, and resource, sum the demands of jobs
+  running there. The sum must fit the server's capacity for CPU, RAM, GPU,
+  and storage independently.
+- **Placement.** A pinned job must use its required server. Direct co-location
+  and anti-affinity constraints compare server IDs whenever both jobs are
+  assigned, even if they run at different times.
+- **Omission.** An omitted job consumes zero resources. Relationships through
+  an omitted intermediary impose no transitive constraint. A valid job with
+  no feasible placement retains the singleton domain `{UNASSIGNED}`.
 
-Compare complete feasible schedules lexicographically with each objective's
-explicit direction. max_jobs maximizes scheduled count; min_wait minimizes total
-start-release for assigned jobs; min_active_servers minimizes distinct used IDs.
-All three evaluate empty schedules to zero. The first unequal objective decides;
-full ties return equality. Recommended max_jobs,min_wait prevents lower count
-from winning through omission. Alternative priorities can favor empty schedules.
-Branch-and-bound requires sound optimistic bounds for the full ordered vector;
-partial-schedule objective values alone are not valid general pruning bounds.
+Invalid submissions are classified before variables are created. Omitting all
+valid jobs always gives the solver a feasible starting schedule.
+
+## Objective order
+
+| Objective | Quantity compared across feasible schedules |
+| --- | --- |
+| `max_jobs` | Maximize the number of assigned jobs. |
+| `min_wait` | Minimize total `start_minute - release_minute` over assigned jobs. |
+| `min_active_servers` | Minimize the number of distinct servers with an assignment. |
+
+The first objective with different values decides the comparison. Later
+objectives break ties. For example, with job count first and wait second,
+a six-job schedule beats a five-job schedule regardless of wait.
+
+All three values are zero for an empty schedule. Putting a minimization
+objective first can therefore favor omission. Branch-and-bound uses optimistic
+bounds for the ordered objectives to determine whether a partial schedule
+can still improve the best complete schedule.
