@@ -10,33 +10,20 @@ the budget to 600 seconds and compares three objective orders.
 
 ## Workload profiles
 
-| File | Workload design | Intended pressure |
-| --- | --- | --- |
-| `overloaded.json` | 72 complementary jobs and 28 competitors with flexible windows. | Total daily CPU demand exceeds capacity. |
-| `realistic_daily.json` | Mixed CPU, RAM, and GPU demands with morning and afternoon arrival peaks and background traffic. | Demand varies over the day, with spare aggregate capacity. |
-| `gpu_bottleneck.json` | 60 one-GPU jobs and 40 CPU-only jobs. | Daily GPU demand exceeds capacity while daily CPU and RAM demand stay below capacity. |
-| `tight_windows.json` | Five batches of 20 jobs, released at 00:00, 06:00, 10:00, 14:00, and 20:00. | Compulsory CPU demand exceeds capacity during some intervals. |
+All job windows fit within the 24-hour horizon. Slack is the time a job can
+wait after release and still meet its deadline: `deadline - release - duration`.
+
+| Workload | Job mix and arrivals | Durations and windows | Resource pressure |
+| --- | --- | --- | --- |
+| [Overloaded](overloaded.json) | 72 complementary jobs plus 28 competitors. | The 72 jobs last 180–540 minutes. Their windows allow shifts around their constructed placements. | The 72 jobs can fill every server’s CPU and RAM all day. With competitors, daily CPU demand exceeds capacity. Favoring shorter jobs can increase job count while reducing utilization. |
+| [Realistic daily](realistic_daily.json) | Synthetic mix of CPU, RAM, and GPU demands. Fifteen jobs request a GPU. Background arrivals continue through morning and afternoon peaks. | Jobs last 30, 60, 120, or 240 minutes, with 60–360 minutes of slack. | Demand varies throughout the day, with spare aggregate capacity. |
+| [GPU bottleneck](gpu_bottleneck.json) | 60 one-GPU jobs and 40 CPU-only jobs. | GPU jobs last 120–240 minutes. CPU-only jobs last 30–90 minutes. Both have 60–240 minutes of slack. | Daily GPU demand exceeds capacity while daily CPU and RAM demand stay below capacity. |
+| [Tight windows](tight_windows.json) | Five batches of 20 arrive at 00:00, 06:00, 10:00, 14:00, and 20:00. Fifteen jobs request a GPU. | Jobs last 30–90 minutes, with at most 30 minutes of slack. | Twenty jobs exceed half a server’s CPU or RAM. Compulsory CPU demand exceeds capacity during some intervals. |
 
 Each server has 16 CPU cores, 64 GB RAM, and 1,000 GB storage. The first two
 servers have GPUs and the remaining four are CPU-only. Each GPU server has
 two GPUs, except in the GPU-bottleneck workload, where it has one. Greedy
 uses server input order to break ties between placements at the same start time.
-
-### Durations and windows
-
-Slack is the allowable start delay, calculated as `deadline - release - duration`.
-All workload windows fall within the day.
-
-- **Overloaded.** The 72 complementary jobs last 180–540 minutes. Their
-  constructed placements can fill every server's CPU and RAM throughout the
-  day. The generator widens their windows around those placements and adds 28
-  competitors. Maximizing job count can favor shorter jobs and lower utilization.
-- **Realistic daily.** Durations are 30, 60, 120, or 240 minutes. Slack ranges
-  from 60 to 360 minutes. Fifteen jobs request a GPU. The profile is synthetic.
-- **GPU bottleneck.** GPU jobs last 120–240 minutes and CPU-only jobs last
-  30–90 minutes. Slack ranges from 60 to 240 minutes.
-- **Tight windows.** Jobs last 30–90 minutes and have at most 30 minutes of
-  slack. Fifteen request a GPU. Twenty exceed half a server's CPU or RAM.
 
 Across all profiles, five jobs are pinned to compatible servers, and storage
 requests are 10, 25, or 50 GB per job. The workloads omit affinity edges to
