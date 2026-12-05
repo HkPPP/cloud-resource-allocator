@@ -59,11 +59,20 @@ The last two commands run both schedulers on the included example and print the 
 
 ## Reproduce the benchmark from scratch
 
-The four [workload JSON files](data/scenarios/) are included with their exact job order. From the activated environment, run the following to execute the notebook and write a separate copy with fresh outputs.
+The four [workload JSON files](data/scenarios/) are included with their exact job order. Complete [Install and verify](#install-and-verify), then run the commands for your platform from the repository root. Each block uses the project’s virtual environment directly and writes the executed notebook under `results/`.
+
+**Linux or macOS (Bash or Zsh)**
 
 ```bash
-python -m ipykernel install --sys-prefix --name cloud-scheduler
-python -m nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=cloud-scheduler --ExecutePreprocessor.timeout=-1 --output-dir=results --output=scenario_evaluation.executed evaluation/scenario_evaluation.ipynb
+.venv/bin/python -m ipykernel install --sys-prefix --name cloud-scheduler
+.venv/bin/python -m nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=cloud-scheduler --ExecutePreprocessor.timeout=-1 --output-dir=results --output=scenario_evaluation.executed evaluation/scenario_evaluation.ipynb
+```
+
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe -m ipykernel install --sys-prefix --name cloud-scheduler
+.\.venv\Scripts\python.exe -m nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=cloud-scheduler --ExecutePreprocessor.timeout=-1 --output-dir=results --output=scenario_evaluation.executed evaluation/scenario_evaluation.ipynb
 ```
 
 Allow about **three hours** for the default experiment. The notebook writes the HTML report, CSV, JSON, graphs, and diagnostics into a new timestamped folder under `results/`. The fixed inputs and objective orders reproduce the protocol. Machine speed can change how far a time-limited search gets and which schedule it returns. Use the ZIP for the exact submitted observations.
