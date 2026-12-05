@@ -1,6 +1,6 @@
 # Intelligent Cloud Resource Scheduler
 
-This project schedules batch jobs across heterogeneous cloud servers. It compares Greedy First-Fit with constraint satisfaction (CSP) search using backtracking, forward checking, and minimum remaining values (MRV). An independent validator checks each returned schedule against job windows, resource capacities, and placement constraints.
+This project schedules batch jobs across heterogeneous cloud servers. It compares Greedy First-Fit with constraint satisfaction (CSP) search using backtracking, forward checking, and minimum remaining values (MRV). The benchmark tests three priority orders for the CSP solver. Its objectives are to maximize the number of jobs scheduled, minimize total waiting time from release to start across scheduled jobs, and minimize the number of distinct servers used. The solver considers the next objective only when schedules tie on all higher-priority objectives. An independent validator checks each returned schedule against job windows, resource capacities, and placement constraints.
 
 ## Review the completed experiment
 
