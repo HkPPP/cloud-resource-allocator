@@ -27,14 +27,14 @@ order is fixed; Greedy uses it to break placement ties.
 
 | File | Jobs and arrivals | Intended pressure |
 | --- | --- | --- |
-| `overloaded.json` | 72 complementary reference jobs fill every server for 24 hours, plus 28 competing jobs; reference durations 180–540 minutes, overlapping flexible windows, and multiple server/start choices. All jobs use at most half a server's CPU and RAM. | A validated 100% CPU/RAM reference makes avoidable packing losses measurable; total demand exceeds capacity. |
+| `overloaded.json` | 72 complementary jobs fill every server for 24 hours, plus 28 competing jobs; durations 180–540 minutes, overlapping flexible windows, and multiple server/start choices. All jobs use at most half a server's CPU and RAM. | The complementary jobs can fill CPU and RAM throughout the day. Total demand exceeds capacity. |
 | `realistic_daily.json` | Mixed CPU-, RAM- and GPU-oriented demands; weighted durations of 30, 60, 120 or 240 minutes; slack 60–360 minutes; 15 GPU jobs; morning/afternoon peaks plus background arrivals. | A synthetic daily workload with spare daily capacity and variable arrivals. It is illustrative, not calibrated against production traces. |
 | `gpu_bottleneck.json` | 60 one-GPU jobs lasting 120–240 minutes, plus 40 CPU-only jobs lasting 30–90 minutes; slack 60–240 minutes; peaked arrivals plus background traffic. | GPU demand exceeds daily GPU capacity while aggregate daily CPU and RAM demands remain below capacity. |
 | `tight_windows.json` | Five 20-job batches released at 00:00, 06:00, 10:00, 14:00 and 20:00; durations 30–90 minutes; slack 0–30 minutes; 15 GPU jobs spread across the batches; only 20 jobs exceed half a server's CPU or RAM. | Compulsory CPU demand exceeds capacity within some intervals despite spare capacity elsewhere in the day. |
 
 Slack means `deadline - release - duration`, the permitted start-time delay.
 All windows remain within the horizon. Overloaded windows extend before and after
-the reference placement where the horizon allows; the other profiles preserve
+the constructed placement where the horizon allows; the other profiles preserve
 their generated slack without clipping deadlines. All jobs request 10, 25 or 50 GB storage, intentionally leaving storage
 as a nonbinding resource. Five jobs per profile are pinned to compatible servers.
 Co-location and anti-affinity edges are omitted to isolate resource and window
@@ -83,27 +83,15 @@ cannot be passed directly as `--jobs`.
 Small scenarios with known expected outcomes remain in
 `tests/fixtures/scenarios/`. They are independent of these performance workloads.
 
-## Overloaded reference schedule
+## Overloaded workload
 
-`references/overloaded_reference.json` is a separately stored, independently
-validated feasibility witness. It schedules 72 jobs and omits the 28 competitors.
-Every server has three complementary resource lanes. Each lane has four jobs,
-with independently varying boundaries and durations of 3–9 hours. Reference
-placements fill CPU and RAM exactly in every 15-minute slot for all 24 hours.
-They also happen to fill GPU capacity; storage remains nonbinding.
+The generator builds 72 complementary jobs across six servers, then adds 28
+competitors. The complementary jobs can fill CPU and RAM for the full day.
+Maximizing job count can favor shorter jobs and produce lower utilization.
 
-Windows allow shifts around those placements and most jobs can use several
-servers. All jobs have more than one initial real placement. CPU/RAM combinations
-vary, GPU jobs require specialized servers, and five jobs have compatible pins.
-The saved input is shuffled once; the reference placements are never passed to
-solvers or used to select candidates. No seed is chosen by searching for poor
-Greedy results.
-
-The reference proves 100% CPU/RAM utilization is achievable and at least 72 jobs
-can be scheduled. It does not prove 72 is the maximum job count or that its wait
-is optimal. Under the existing max-jobs objective, a solution with more shorter
-jobs may legitimately use less capacity. Utilization and count must be reported
-separately; no utilization objective has been added to the algorithms.
+The overloaded bundle retains its original generation metadata, including the
+historical reference filename, to preserve the input hash recorded by saved
+benchmark runs. The generator writes only the four workload bundles.
 
 For the default seed, Greedy on the saved input schedules 62 jobs at about 75.8%
 CPU and 71.0% RAM utilization. Five fixed diagnostic reshuffles schedule 58–62

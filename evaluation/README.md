@@ -1,6 +1,7 @@
 # Workload evaluation
 
-Open `scenario_evaluation.ipynb` and select your project environment's Python kernel.
+Open `scenario_evaluation.ipynb` to view the 11 saved graphs from the completed run.
+To run a new experiment, select your project environment's Python kernel.
 Install notebook dependencies from the repository root with:
 
 ```text
@@ -42,8 +43,7 @@ Outputs go into a new `results/evaluation_<UTC timestamp>/` directory:
 - `report.json`: full results, assignments, validation, effective configurations,
   input hashes, implementation fingerprint and environment information.
 
-The notebook starts without saved outputs. Run it for the current implementation
-and environment. A successful notebook execution does not
+A successful notebook execution does not
 mean all algorithms are implemented or that the comparison is complete. Missing
 CSP configurations are visible in both notebook and exported report.
 

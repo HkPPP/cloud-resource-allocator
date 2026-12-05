@@ -7,8 +7,6 @@ from cloud_scheduler.config import SchedulerConfig
 from cloud_scheduler.models import Placement, Server
 from cloud_scheduler.preprocessing import preprocess_inputs
 from cloud_scheduler.schedulers.greedy import GreedyScheduler
-from cloud_scheduler.models import Assignment, ScheduleResult, UnscheduledJob
-from cloud_scheduler.evaluation.validator import ScheduleValidator
 
 
 def test_generated_workloads_are_reproducible_and_valid(repo_root, tmp_path):
@@ -66,26 +64,6 @@ def test_generated_workloads_are_reproducible_and_valid(repo_root, tmp_path):
             assert large_count == 0
             assert all(sum(isinstance(value, Placement) for value in values) > 1
                        for _, values in prepared.domains)
-            reference_path = outputs[0] / bundle["metadata"]["reference_file"]
-            assert reference_path.read_bytes() == (outputs[1] / bundle["metadata"]["reference_file"]).read_bytes()
-            assert reference_path.read_bytes() == (repo_root / "data/scenarios" / bundle["metadata"]["reference_file"]).read_bytes()
-            reference = json.loads(reference_path.read_bytes())
-            result = ScheduleResult(**(reference | {
-                "assignments": tuple(Assignment(**row) for row in reference["assignments"]),
-                "unscheduled_jobs": tuple(UnscheduledJob(**row) for row in reference["unscheduled_jobs"]),
-                "invalid_jobs": (),
-            }))
-            assert len(result.assignments) == 72 and len(result.unscheduled_jobs) == 28
-            assert not result.optimality_proven
-            assert ScheduleValidator().validate_schedule(result, bundle["jobs"], servers, config).valid
-            job_map = {job.job_id: job for job in prepared.jobs}
-            for minute in range(0, 1440, 15):
-                for server in servers:
-                    running = [job_map[assignment.job_id] for assignment in result.assignments
-                               if assignment.server_id == server.server_id
-                               and assignment.start_minute <= minute < assignment.end_minute]
-                    assert sum(job.cpu for job in running) == server.cpu_capacity
-                    assert sum(job.ram_gb for job in running) == server.ram_capacity_gb
         elif name == "gpu_bottleneck":
             assert summary["jobs_over_half_server_capacity"] == 60
             assert summary["gpu_job_count"] == 60

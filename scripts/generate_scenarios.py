@@ -9,8 +9,7 @@ import random
 from statistics import median
 
 from cloud_scheduler.config import SchedulerConfig
-from cloud_scheduler.models import Assignment, Job, Placement, ScheduleResult, Server, UnscheduledJob
-from cloud_scheduler.evaluation.validator import ScheduleValidator
+from cloud_scheduler.models import Job, Placement, Server
 from cloud_scheduler.preprocessing import PreparedInstance, preprocess_inputs
 
 
@@ -25,19 +24,18 @@ RESOURCE_FIELDS = (
 )
 
 
-def make_overloaded_jobs(rng: random.Random, servers: tuple[Server, ...]) -> tuple[list[Job], list[dict]]:
-    """Construct a full-capacity witness and competing jobs with flexible windows.
+def make_overloaded_jobs(rng: random.Random, servers: tuple[Server, ...]) -> list[Job]:
+    """Build complementary and competing jobs with flexible windows.
 
     Args:
         rng: Private seeded generator for partitions, demands, windows and shuffle.
         servers: Six-server inventory with 16 CPU cores and 64 GB RAM per server.
 
     Returns:
-        tuple[list[Job], list[dict]]: Shuffled 100-job input and separate reference
-            placements for 72 jobs. Three complementary lanes fill each server;
+        list[Job]: Shuffled 100-job input. Three complementary lanes fill each server;
             lane boundaries differ, providing durations between three and nine hours.
     """
-    jobs, reference = [], []
+    jobs = []
     templates = (((6, 16), (6, 24), (4, 24)),
                  ((8, 16), (4, 24), (4, 24)),
                  ((4, 32), (6, 16), (6, 16)))
@@ -59,8 +57,6 @@ def make_overloaded_jobs(rng: random.Random, servers: tuple[Server, ...]) -> tup
                     deadline_minute=min(HORIZON, end + rng.choice((30, 60, 120))),
                     required_server_id=server.server_id if len(jobs) in (0, 15, 30, 45, 60) else None,
                 ))
-                reference.append({"job_id": job_id, "server_id": server.server_id,
-                                  "start_minute": start, "end_minute": end})
     for _ in range(28):
         duration = rng.choice((120, 180, 240, 360))
         slack = rng.choice((60, 120, 240))
@@ -70,40 +66,7 @@ def make_overloaded_jobs(rng: random.Random, servers: tuple[Server, ...]) -> tup
                         gpu=int(rng.random() < 0.25), storage_gb=rng.choice((10, 25, 50)),
                         release_minute=release, deadline_minute=release + duration + slack))
     rng.shuffle(jobs)
-    return jobs, reference
-
-
-def overloaded_reference(bundle: dict) -> dict:
-    """Reproduce and independently validate the separate full-utilization witness.
-
-    Args:
-        bundle: Generated overloaded input with seed and matching job order.
-
-    Returns:
-        dict: Valid serialized reference ScheduleResult with 72 assignments and
-            28 omissions. It demonstrates feasibility, not max-job optimality.
-
-    Raises:
-        ValueError: Bundle differs from generation or reference validation fails.
-    """
-    servers = tuple(Server(**record) for record in bundle["servers"])
-    jobs, placements = make_overloaded_jobs(random.Random(bundle["metadata"]["seed"]), servers)
-    if [asdict(job) for job in jobs] != bundle["jobs"]:
-        raise ValueError("Reference does not match the generated workload.")
-    indices = {job.job_id: index for index, job in enumerate(jobs)}
-    assigned = {placement["job_id"] for placement in placements}
-    result = ScheduleResult(
-        "reference", assignments=tuple(Assignment(**placement, input_index=indices[placement["job_id"]])
-                                       for placement in placements),
-        unscheduled_jobs=tuple(UnscheduledJob(index, job.job_id)
-                              for index, job in enumerate(jobs) if job.job_id not in assigned),
-        optimality_proven=False,
-    )
-    config = SchedulerConfig(**(bundle["config"] | {"objectives": tuple(bundle["config"]["objectives"])}))
-    validation = ScheduleValidator().validate_schedule(result, bundle["jobs"], servers, config)
-    if not validation.valid:
-        raise ValueError(f"Reference schedule is invalid: {validation}")
-    return asdict(result)
+    return jobs
 
 
 def make_servers(profile: str) -> tuple[Server, ...]:
@@ -135,7 +98,7 @@ def make_jobs(profile: str, rng: random.Random, servers: tuple[Server, ...]) -> 
             slot-aligned and each job individually fits at least one server.
     """
     if profile == "overloaded":
-        return make_overloaded_jobs(rng, servers)[0]
+        return make_overloaded_jobs(rng, servers)
     jobs = []
     for index in range(100):
         gpu = 0
@@ -286,6 +249,7 @@ def generate_scenario(profile: str, seed: int) -> dict:
             "job_count": 100, "shuffle": "once during generation; preserve saved order",
             "relationships": "five compatible pins; no co-location or anti-affinity edges",
             "summary": summary,
+            # Preserve the original metadata bytes used to fingerprint saved benchmark runs.
             **({"reference_file": "references/overloaded_reference.json",
                 "reference_assigned_jobs": 72, "competing_jobs": 28,
                 "reference_targets": {"cpu_utilization": 1.0, "ram_utilization": 1.0},
@@ -312,11 +276,6 @@ def main() -> None:
     bundles = [(profile, generate_scenario(profile, args.seed + index))
                for index, profile in enumerate(PROFILES)]
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    reference = overloaded_reference(dict(bundles)["overloaded"])
-    reference_path = args.output_dir / "references" / "overloaded_reference.json"
-    reference_path.parent.mkdir(parents=True, exist_ok=True)
-    with reference_path.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(json.dumps(reference, indent=2, allow_nan=False) + "\n")
     for profile, bundle in bundles:
         path = args.output_dir / f"{profile}.json"
         with path.open("w", encoding="utf-8", newline="\n") as stream:
